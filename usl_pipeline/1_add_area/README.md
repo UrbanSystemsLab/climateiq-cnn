@@ -61,6 +61,26 @@ to set a real subdivision code.
 Start with `--dry-run` to check the derived name and target paths without
 touching GCS.
 
+Custom boundary
+---------------
+
+For an area that is not in the urban areas shapefile, pass the boundary as a
+polygon file (GeoJSON, shapefile or GeoPackage; local or `gs://`):
+
+```bash
+python usl_pipeline/1_add_area/main.py \
+  --boundary-file build/custom_boundaries/Manhattan_boundary/Manhattan_WGS84.shp \
+  --country-iso USA --state NY --city Manhattan \
+  --dry-run --verbose
+```
+
+The area is named `<ISO3>_<STATE>_<City>_custom`, here
+`USA_NY_Manhattan_custom`. `--country-iso`, `--state` and `--city` only label
+the area; nothing is looked up, and `--area-name` is not accepted. All polygons
+in the file are merged into one boundary. Holes are not kept.
+
+The Cloud Run job needs the file at a `gs://` path.
+
 Data flow
 ============
 

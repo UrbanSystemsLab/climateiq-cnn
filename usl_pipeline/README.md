@@ -12,7 +12,7 @@ Takes a city from raw geodata to flood predictions on the ClimateIQ dashboard. F
 `usl_lib/` is shared by stages 1, 2 and 4.
 
 **Conventions**
-- `<area>` is a study area name, `<ISO3>_<STATE>_<City>`, for example `USA_GA_Atlanta`.
+- `<area>` is a study area name, `<ISO3>_<STATE>_<City>`, for example `USA_GA_Atlanta`. An area built from a supplied boundary instead of the urban areas shapefile ends in `_custom`, for example `USA_NY_Manhattan_custom`.
 - Bucket names here leave out `BUCKET_PREFIX`: `test-` in climateiq-test, empty in climateiq.
 - `raw-data-h3index`, `climateiq-h3-pipeline-1770319032` and `climateiq-h3-tiles` never take a prefix.
 

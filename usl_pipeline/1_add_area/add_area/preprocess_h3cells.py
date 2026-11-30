@@ -19,6 +19,7 @@ from rasterio.merge import merge
 from rasterio.enums import Resampling
 from rasterio.crs import CRS
 from rasterio import features
+import shapely
 from shapely.geometry import shape
 
 DEFAULT_TARGET_CRS = "EPSG:3395"
@@ -361,6 +362,56 @@ def select_city(
     print(f"Input CRS: {selected_city.crs}")
 
     return selected_city
+
+
+def load_boundary_file(boundary_path):
+    """Loads a supplied boundary in place of an urban areas selection.
+
+    Returns:
+      A single-feature GeoDataFrame in EPSG:4326.
+
+    Raises:
+      ValueError: If the file is empty, has no CRS, or holds no polygons.
+    """
+    print("\n" + "=" * 80)
+    print("STEP 1 — LOAD CUSTOM BOUNDARY")
+    print("=" * 80)
+
+    if is_gcs(boundary_path):
+        configure_gdal_gcs_access()
+
+    boundary = gpd.read_file(gdal_path(boundary_path))
+
+    if boundary.empty:
+        raise ValueError(f"Boundary file contains no features: {boundary_path}")
+
+    if boundary.crs is None:
+        raise ValueError(f"Boundary file has no defined CRS: {boundary_path}")
+
+    geometries = boundary.geometry[boundary.geometry.notna()].make_valid()
+    polygons = geometries.explode(index_parts=False)
+    polygons = polygons[polygons.geom_type == "Polygon"]
+
+    if polygons.empty:
+        raise ValueError(f"Boundary file contains no polygons: {boundary_path}")
+
+    geometry = shapely.force_2d(union_all(polygons))
+    selected = gpd.GeoDataFrame(
+        {"name": [Path(basename(boundary_path)).stem]},
+        geometry=[geometry],
+        crs=boundary.crs,
+    )
+    area_sqkm = selected.to_crs("EPSG:6933").geometry.area.iloc[0] / 1e6
+    selected = selected.to_crs("EPSG:4326")
+
+    print(f"Boundary file: {boundary_path}")
+    print(f"Input CRS: {boundary.crs}")
+    print(f"Polygon part(s): {len(getattr(geometry, 'geoms', [geometry]))}")
+    print(f"Area: {area_sqkm:,.2f} sq km")
+    bounds = ", ".join(f"{value:.5f}" for value in selected.total_bounds)
+    print(f"Bounds (lon/lat): {bounds}")
+
+    return selected
 
 
 def find_intersecting_h3(h3_shp, selected_city, h3_field="h3_index"):

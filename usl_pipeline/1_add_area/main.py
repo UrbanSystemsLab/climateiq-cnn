@@ -29,6 +29,7 @@ os.environ.setdefault("BUCKET_PREFIX", "test-")
 from google.cloud import firestore  # noqa: E402
 from google.cloud import storage  # noqa: E402
 
+from usl_lib.shared.area_names import CUSTOM_SUFFIX  # noqa: E402
 from usl_lib.shared.area_names import canonical_area_name  # noqa: E402
 from usl_lib.storage import cloud_storage  # noqa: E402
 from usl_lib.storage import metastore  # noqa: E402
@@ -229,9 +230,40 @@ def resolve_identity(args: argparse.Namespace) -> tuple:
     return canonical_area_name(iso, state_abbr, city), selected_city
 
 
+def validate_identity_args(args: argparse.Namespace) -> None:
+    if not args.boundary_file:
+        if not args.country:
+            raise ValueError("--country is required unless --boundary-file is set.")
+        return
+
+    missing = [
+        flag
+        for flag, value in (
+            ("--country-iso", args.country_iso),
+            ("--state", args.state),
+        )
+        if not value
+    ]
+    if missing:
+        raise ValueError(f"--boundary-file needs {' and '.join(missing)}.")
+
+    if args.area_name:
+        raise ValueError(
+            "--area-name cannot be combined with --boundary-file. The name is "
+            f"derived as <ISO3>_<STATE>_<City>{CUSTOM_SUFFIX}."
+        )
+
+
 def add_area(args: argparse.Namespace) -> str:
     """Runs the full flow and returns the study area name."""
-    if args.area_name:
+    validate_identity_args(args)
+
+    if args.boundary_file:
+        area_name = canonical_area_name(
+            args.country_iso, args.state, args.city, custom=True
+        )
+        selected_city = preprocess_h3cells.load_boundary_file(args.boundary_file)
+    elif args.area_name:
         area_name, selected_city = validate_area_name_override(args.area_name), None
     elif args.country_iso and args.state:
         # Both supplied, so the name needs no lookup.
@@ -261,7 +293,7 @@ def add_area(args: argparse.Namespace) -> str:
     with _work_dir(args.work_dir) as work_dir:
         # Stage 1: clip the city out of the H3 source tiles.
         outputs = preprocess_h3cells.process_city_data(
-            args.country,
+            args.country or args.country_iso,
             args.city,
             args.target_crs,
             args.working_dir,
@@ -353,9 +385,22 @@ def _get_args_parser() -> argparse.ArgumentParser:
         "--state", default=None, help="State or subdivision, e.g. MO."
     )
     identity.add_argument("--city", required=True, help="City name.")
-    identity.add_argument("--country", required=True, help="Country name.")
+    identity.add_argument(
+        "--country",
+        default=None,
+        help="Country name. Required unless --boundary-file is set.",
+    )
     identity.add_argument(
         "--area-name", default=None, help="Override the derived study area name."
+    )
+    identity.add_argument(
+        "--boundary-file",
+        default=None,
+        help=(
+            "Polygon file (local or gs://) to use as the boundary in place of the "
+            "urban areas lookup. Needs --country-iso and --state; the area is named "
+            "<ISO3>_<STATE>_<City>_custom."
+        ),
     )
 
     source = parser.add_argument_group("source data")

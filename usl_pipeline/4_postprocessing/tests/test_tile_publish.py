@@ -76,3 +76,13 @@ def test_mapbox_publish_creates_tileset_and_starts_job():
     ]
     assert result.tileset_id == "climateiq.climateiq-h3-USA_GA_Atlanta"
     assert result.job_id == "job-1"
+
+
+def test_tileset_for_object_accepts_custom_boundary_area():
+    tileset = tile_publish.tileset_for_object(
+        "bucket", "USA_NY_Manhattan_custom/h3_USA_NY_Manhattan_custom.geojson"
+    )
+
+    assert tileset is not None
+    assert tileset.name == "climateiq-h3-USA_NY_Manhattan_custom"
+    assert len(tile_publish.mapbox_id(tileset.name)) <= 32
