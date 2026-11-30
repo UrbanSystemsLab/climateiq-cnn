@@ -13,13 +13,17 @@ RUN apt-get update -qq \
         python3 python3-pip python3-gdal gdal-bin libgdal-dev \
     && rm -rf /var/lib/apt/lists/*
 
-COPY usl_pipeline /usl_pipeline
-
 WORKDIR /usl_pipeline/1_add_area
 
-RUN python3 -m pip install --break-system-packages --no-cache-dir \
+# usl_lib is copied below rather than installed.
+COPY usl_pipeline/1_add_area/requirements.txt .
+RUN grep -v '^-e ' requirements.txt > /tmp/requirements.txt \
+    && python3 -m pip install --break-system-packages --no-cache-dir \
         --ignore-installed \
-        -r requirements.txt \
+        -r /tmp/requirements.txt \
         --extra-index-url https://code.usgs.gov/api/v4/groups/859/-/packages/pypi/simple
+
+COPY usl_pipeline/usl_lib/usl_lib ./usl_lib
+COPY usl_pipeline/1_add_area .
 
 ENTRYPOINT ["python3", "main.py"]

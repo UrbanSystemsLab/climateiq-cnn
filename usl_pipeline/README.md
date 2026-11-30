@@ -79,7 +79,7 @@ Manual. See `3_prediction/README.md`.
 
 ## Development
 
-Each package installs and tests separately. `../.github/ci-matrix.json` has the exact install command for each one, and CI runs these from the repo root:
+Each package installs and tests separately. `../.github/ci-matrix.json` has the exact install command for each one (drop `uv` to use plain pip), and CI runs these from the repo root:
 
 ```sh
 flake8 <path> --show-source --statistics

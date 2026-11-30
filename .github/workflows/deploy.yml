@@ -34,9 +34,6 @@ permissions:
 jobs:
   deploy:
     name: Deploy to ${{ inputs.environment }}
-    permissions:
-      id-token: write
-      contents: read
     uses: ./.github/workflows/_deploy.yml
     secrets: inherit
     with:

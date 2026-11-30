@@ -9,8 +9,8 @@ pip install -r requirements.txt "GDAL==$(gdal-config --version)" \
 ```
 
 `requirements.txt` leaves out GDAL because its Python bindings must match the
-system library. The image gets them from `python3-gdal`, and CI pins the version
-in `.github/ci-matrix.json`.
+system library. The image gets them from `python3-gdal`, and CI builds them for
+the runner's GDAL with the command above.
 
 * **`BUCKET_PREFIX`** chooses the buckets. `add_area` sets it to `test-` when
   unset, so the test environment is the default.

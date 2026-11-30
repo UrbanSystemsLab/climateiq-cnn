@@ -38,7 +38,7 @@ jobs:
       image_tag: ${{ steps.plan.outputs.image_tag }}
       bucket_prefix: ${{ steps.plan.outputs.bucket_prefix }}
       sha: ${{ steps.plan.outputs.sha }}
-      h3_job: ${{ steps.plan.outputs.h3_job }}
+      images: ${{ steps.plan.outputs.images }}
     steps:
       # Full history: the manifest is read at inputs.ref.
       - uses: actions/checkout@v4
@@ -49,6 +49,7 @@ jobs:
         env:
           ENVIRONMENT: ${{ inputs.environment }}
           FUNCTIONS: ${{ inputs.functions }}
+          ADD_AREA: ${{ inputs.add_area }}
           REF: ${{ inputs.ref }}
         run: |
           set -euo pipefail
@@ -100,16 +101,23 @@ jobs:
 
           # The h3-pipeline-job image ships the same code as the postprocessing group.
           h3_job=$(echo "$selected" | jq 'any(.[]; .group == "postprocessing")')
+          images=$(jq -nc --argjson add_area "$ADD_AREA" --argjson h3_job "$h3_job" '[
+            {job: "add-area", image: "add-area",
+             dockerfile: "usl_pipeline/1_add_area/Dockerfile", deploy: $add_area},
+            {job: "h3-pipeline-job", image: "h3-pipeline",
+             dockerfile: "usl_pipeline/4_postprocessing/Dockerfile", deploy: $h3_job}
+          ] | map(select(.deploy) | del(.deploy))')
 
           {
             echo "functions=$selected"
             echo "image_tag=$image_tag"
             echo "bucket_prefix=$bucket_prefix"
             echo "sha=$sha"
-            echo "h3_job=$h3_job"
+            echo "images=$images"
           } >> "$GITHUB_OUTPUT"
-          echo "environment=$ENVIRONMENT sha=$sha image_tag=$image_tag add_area=${{ inputs.add_area }}"
+          echo "environment=$ENVIRONMENT sha=$sha image_tag=$image_tag"
           echo "functions: $(echo "$selected" | jq -c '[.[].name]')"
+          echo "images: $(echo "$images" | jq -c '[.[].job]')"
 
   functions:
     name: fn ${{ matrix.name }}
@@ -121,12 +129,8 @@ jobs:
     concurrency:
       group: deploy-${{ inputs.environment }}-fn-${{ matrix.name }}
       cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
     strategy:
       fail-fast: false
-      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.functions) }}
     steps:
@@ -225,22 +229,24 @@ jobs:
             exit 1
           fi
 
-  add-area:
-    name: add-area job
+  job-image:
+    name: job ${{ matrix.job }}
     needs: plan
-    if: inputs.add_area
+    if: needs.plan.outputs.images != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: ${{ inputs.environment }}
     concurrency:
-      group: deploy-${{ inputs.environment }}-add-area
+      group: deploy-${{ inputs.environment }}-${{ matrix.job }}
       cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
     env:
       PROJECT: ${{ vars.GCP_PROJECT_ID }}
-      IMAGE: us-central1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/usl-pipeline/add-area
+      JOB: ${{ matrix.job }}
+      IMAGE: us-central1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/usl-pipeline/${{ matrix.image }}
       SHA: ${{ needs.plan.outputs.sha }}
       ENV_TAG: ${{ needs.plan.outputs.image_tag }}
     steps:
@@ -251,77 +257,33 @@ jobs:
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY }}
           project_id: ${{ vars.GCP_PROJECT_ID }}
-      - name: Check Artifact Registry repository
-        run: |
-          gcloud artifacts repositories describe usl-pipeline \
-            --location "$REGION" --project "$PROJECT" --format='value(name)'
+      - name: Log in to Artifact Registry
+        run: gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+      - uses: docker/setup-buildx-action@v4
       - name: Build and push image
-        run: |
-          set -euo pipefail
-          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          dockerfile=$(ls usl_pipeline/*add_area/Dockerfile)
-          docker build -f "$dockerfile" -t "$IMAGE:$SHA" -t "$IMAGE:$ENV_TAG" .
-          docker push "$IMAGE:$SHA"
-          docker push "$IMAGE:$ENV_TAG"
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:${{ env.SHA }}
+            ${{ env.IMAGE }}:${{ env.ENV_TAG }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
       - name: Update Cloud Run job
         run: |
           set -euo pipefail
-          if gcloud run jobs describe add-area --region "$REGION" --project "$PROJECT" \
+          if gcloud run jobs describe "$JOB" --region "$REGION" --project "$PROJECT" \
                --format='value(name)' >/dev/null 2>&1; then
-            gcloud run jobs update add-area --region "$REGION" --project "$PROJECT" \
+            gcloud run jobs update "$JOB" --region "$REGION" --project "$PROJECT" \
               --image "$IMAGE:$SHA"
-            gcloud run jobs describe add-area --region "$REGION" --project "$PROJECT" \
+            gcloud run jobs describe "$JOB" --region "$REGION" --project "$PROJECT" \
               --format='yaml(spec.template.spec.template.spec.containers[0].image,
                              spec.template.spec.template.spec.serviceAccountName,
-                             spec.template.spec.template.spec.containers[0].env)'
-          else
-            echo "::warning title=add-area job missing::No Cloud Run job 'add-area' in $PROJECT. Image pushed as $IMAGE:$SHA and :$ENV_TAG; create the job per usl_pipeline/1_add_area/README.md."
-          fi
-
-  h3-pipeline-job:
-    name: h3-pipeline-job
-    needs: plan
-    if: needs.plan.outputs.h3_job == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    environment: ${{ inputs.environment }}
-    concurrency:
-      group: deploy-${{ inputs.environment }}-h3-pipeline-job
-      cancel-in-progress: false
-    permissions:
-      id-token: write
-      contents: read
-    env:
-      PROJECT: ${{ vars.GCP_PROJECT_ID }}
-      IMAGE: us-central1-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/usl-pipeline/h3-pipeline
-      SHA: ${{ needs.plan.outputs.sha }}
-      ENV_TAG: ${{ needs.plan.outputs.image_tag }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-      - uses: google-github-actions/auth@v3
-        with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-      - name: Build and push image
-        run: |
-          set -euo pipefail
-          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          docker build -f usl_pipeline/4_postprocessing/Dockerfile \
-            -t "$IMAGE:$SHA" -t "$IMAGE:$ENV_TAG" .
-          docker push "$IMAGE:$SHA"
-          docker push "$IMAGE:$ENV_TAG"
-      - name: Update Cloud Run job
-        run: |
-          set -euo pipefail
-          if gcloud run jobs describe h3-pipeline-job --region "$REGION" --project "$PROJECT" \
-               --format='value(name)' >/dev/null 2>&1; then
-            gcloud run jobs update h3-pipeline-job --region "$REGION" --project "$PROJECT" \
-              --image "$IMAGE:$SHA"
-            gcloud run jobs describe h3-pipeline-job --region "$REGION" --project "$PROJECT" \
-              --format='yaml(spec.template.spec.template.spec.containers[0].image,
+                             spec.template.spec.template.spec.containers[0].env,
                              spec.template.spec.template.spec.volumes)'
           else
-            echo "::warning title=h3-pipeline-job missing::No Cloud Run job 'h3-pipeline-job' in $PROJECT. Image pushed as $IMAGE:$SHA and :$ENV_TAG; create the job from usl_pipeline/4_postprocessing/job.yaml."
+            echo "::warning title=$JOB missing::No Cloud Run job '$JOB' in $PROJECT. Image pushed as $IMAGE:$SHA and :$ENV_TAG; create the job, then re-run."
           fi
