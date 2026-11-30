@@ -2140,15 +2140,9 @@ def test_rescale_feature_matrices_trigger_file_processed(mock_firestore_client):
         trigger_mock_blob,
     ]
 
-    # Simulate that all 2 chunks are present in metadata and got READY state after the
-    # current one is processed.
-    chunk_metadata_ref_mock = mock.MagicMock()
-    chunk_metadata_ref_mock.get().to_dict.return_value = {
-        "state": metastore.StudyAreaChunkState.FEATURE_MATRIX_READY
-    }
-    mock_db.collection().document().collection().list_documents.return_value = [
-        chunk_metadata_ref_mock,
-        chunk_metadata_ref_mock,
+    # Simulate that all 2 chunks have reached READY state after this one is processed.
+    mock_db.collection().document().collection().where().count().get.return_value = [
+        [mock.MagicMock(value=2)]
     ]
 
     feature_rescaling._start_feature_rescaling_if_ready(
@@ -2207,7 +2201,12 @@ def test_rescale_feature_matrices_trigger_file_processed(mock_firestore_client):
             mock.call.collection("study_areas"),
             mock.call.collection().document("TestArea"),
             mock.call.collection().document().collection("chunks"),
-            mock.call.collection().document().collection().list_documents(),
+        ]
+    )
+    mock_db.assert_has_calls(
+        [
+            mock.call.collection().document().collection().where().count(),
+            mock.call.collection().document().collection().where().count().get(),
             mock.call.collection("study_areas"),
             mock.call.collection().document("TestArea"),
             mock.call.collection()
@@ -2219,6 +2218,65 @@ def test_rescale_feature_matrices_trigger_file_processed(mock_firestore_client):
             ),
         ]
     )
+    where_filter = (
+        mock_db.collection().document().collection().where.call_args.kwargs["filter"]
+    )
+    assert where_filter.field_path == "state"
+    assert where_filter.op_string == "=="
+    assert where_filter.value == str(metastore.StudyAreaChunkState.FEATURE_MATRIX_READY)
+
+
+@mock.patch.object(firestore, "Client", autospec=True)
+def test_rescale_feature_matrices_trigger_file_processed_not_all_ready(
+    mock_firestore_client,
+):
+    mock_db = mock_firestore_client()
+    mock_db.collection().document().get().to_dict.return_value = {
+        "col_count": 2,
+        "row_count": 4,
+        "x_ll_corner": 0.0,
+        "y_ll_corner": 0.0,
+        "cell_size": 1.0,
+        "elevation_min": 0.0,
+        "elevation_max": 10.0,
+        "chunk_size": 2,
+        "chunk_x_count": 1,
+        "chunk_y_count": 2,
+    }
+    chunk_ref = mock_db.collection().document().collection().document().get()
+    chunk_ref.exists = True
+    chunk_ref.to_dict.return_value = {
+        "raw_path": "a/b",
+        "needs_scaling": True,
+    }
+
+    unscaled_feature_matrix = numpy.zeros((2, 2, 8), dtype=numpy.float32)
+    feature_bucket = mock.MagicMock(spec=storage.Bucket)
+    feature_bucket.name = "features"
+    input_mock_blob = mock.MagicMock(spec=storage.Blob)
+    feature_input_fd = io.BytesIO()
+    numpy.save(feature_input_fd, unscaled_feature_matrix)
+    feature_input_fd.seek(0)
+    input_mock_blob.open.return_value = feature_input_fd
+    output_mock_blob = mock.MagicMock(spec=storage.Blob)
+    output_mock_blob.open.return_value = io.BytesIO()
+    trigger_mock_blob = mock.MagicMock(spec=storage.Blob)
+    feature_bucket.blob.side_effect = [
+        input_mock_blob,
+        output_mock_blob,
+        trigger_mock_blob,
+    ]
+
+    # Only 1 of 2 chunks is READY -> study area must NOT be marked RESCALING_DONE.
+    mock_db.collection().document().collection().where().count().get.return_value = [
+        [mock.MagicMock(value=1)]
+    ]
+
+    feature_rescaling._start_feature_rescaling_if_ready(
+        feature_bucket, "TestArea/chunk_0_0.scale_trigger"
+    )
+
+    mock_db.collection().document().update.assert_not_called()
 
 
 @mock.patch.object(firestore, "Client", autospec=True)

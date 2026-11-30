@@ -264,6 +264,35 @@ class StudyArea:
         ]
 
     @staticmethod
+    def count_chunks_in_state(
+        db: firestore.Client,
+        study_area_name: str,
+        state: "StudyAreaChunkState",
+    ) -> int:
+        """Counts chunks in the given state for a study area.
+
+        Uses a single Firestore aggregation query instead of fetching every chunk
+        document.
+
+        Args:
+            db: The firestore database client to use.
+            study_area_name: The study area to inspect.
+            state: The chunk state to count.
+
+        Returns:
+            The number of chunk documents in the requested state.
+        """
+        result = (
+            db.collection(STUDY_AREAS)
+            .document(study_area_name)
+            .collection(STUDY_AREA_CHUNKS)
+            .where(filter=firestore.FieldFilter("state", "==", str(state)))
+            .count()
+            .get()
+        )
+        return int(result[0][0].value)
+
+    @staticmethod
     def update_state(db: firestore.Client, study_area_name: str, state: StudyAreaState):
         """Updates the state for a given study area.
 

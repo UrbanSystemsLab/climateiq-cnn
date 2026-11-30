@@ -42,12 +42,12 @@ def _start_feature_rescaling_if_ready(feature_bucket: storage.Bucket, blob_path:
             following the "chunk_*.scale_trigger" pattern. Other files are ignored.
     """
     study_area_name, chunk_name = _parse_chunk_path(blob_path)
-    db = firestore.Client()
 
     if not chunk_name.startswith("chunk_"):
         logging.info("Skipping %s, which is not an unscaled feature matrix", blob_path)
         return
 
+    db = firestore.Client()
     study_area = metastore.StudyArea.get(db, study_area_name)
 
     if blob_path.endswith(".npy"):
@@ -145,15 +145,20 @@ def _start_feature_rescaling_if_ready(feature_bucket: storage.Bucket, blob_path:
 
         # Let's check if all the chunks are rescaled and the whole study area can be
         # switched to finalized state.
-        ref_list = metastore.StudyArea.list_all_chunk_refs(db, study_area_name)
-        chunk_list = [metastore.StudyAreaSpatialChunk.from_ref(ref) for ref in ref_list]
-        if all(
-            chunk.state == metastore.StudyAreaChunkState.FEATURE_MATRIX_READY
-            for chunk in chunk_list
+        if (
+            study_area.chunk_x_count is not None
+            and study_area.chunk_y_count is not None
         ):
-            metastore.StudyArea.update_state(
-                db, study_area_name, metastore.StudyAreaState.RESCALING_DONE
+            expected_chunk_count = study_area.chunk_x_count * study_area.chunk_y_count
+            ready_chunk_count = metastore.StudyArea.count_chunks_in_state(
+                db,
+                study_area_name,
+                metastore.StudyAreaChunkState.FEATURE_MATRIX_READY,
             )
+            if ready_chunk_count >= expected_chunk_count:
+                metastore.StudyArea.update_state(
+                    db, study_area_name, metastore.StudyAreaState.RESCALING_DONE
+                )
 
 
 @functions_framework.cloud_event

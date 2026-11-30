@@ -425,6 +425,47 @@ def test_study_area_list_all_chunk_refs(firestore_db):
     ]
 
 
+def test_study_area_count_chunks_in_state(firestore_db):
+    """Ensures chunks in a given state can be counted via aggregation query."""
+    study_area = metastore.StudyArea(
+        name="study_area_count_state",
+        col_count=1,
+        row_count=2,
+        x_ll_corner=3,
+        y_ll_corner=4,
+        cell_size=5,
+        crs="crs",
+    )
+    study_area.create(firestore_db)
+
+    metastore.StudyAreaChunk(
+        id_="chunk_0", state=metastore.StudyAreaChunkState.FEATURE_MATRIX_READY
+    ).merge(firestore_db, "study_area_count_state")
+    metastore.StudyAreaChunk(
+        id_="chunk_1", state=metastore.StudyAreaChunkState.FEATURE_MATRIX_PROCESSING
+    ).merge(firestore_db, "study_area_count_state")
+    metastore.StudyAreaChunk(
+        id_="chunk_2", state=metastore.StudyAreaChunkState.FEATURE_MATRIX_READY
+    ).merge(firestore_db, "study_area_count_state")
+
+    assert (
+        metastore.StudyArea.count_chunks_in_state(
+            firestore_db,
+            "study_area_count_state",
+            metastore.StudyAreaChunkState.FEATURE_MATRIX_READY,
+        )
+        == 2
+    )
+    assert (
+        metastore.StudyArea.count_chunks_in_state(
+            firestore_db,
+            "study_area_count_state",
+            metastore.StudyAreaChunkState.FEATURE_MATRIX_PROCESSING,
+        )
+        == 1
+    )
+
+
 def test_study_area_update_state(firestore_db):
     """Ensures all study area chunks can be listed for a given study area."""
     study_area = metastore.StudyArea(
