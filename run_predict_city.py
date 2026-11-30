@@ -379,7 +379,7 @@ def main():
         
         x_idx = chunk_meta.get("x_index", 0)
         y_idx = chunk_meta.get("y_index", 0)
-        feature_url = f"gs://test-climateiq-study-area-feature-chunks/{STUDY_AREA}/chunk_{x_idx}_{y_idx}.npy"
+        feature_url = f"gs://test-climateiq-study-area-feature-chunks/{STUDY_AREA}/scaled_chunk_{x_idx}_{y_idx}.npy"
         chunk_name = feature_url.split("/")[-1].replace(".npy", "")
 
         
@@ -464,7 +464,7 @@ def main():
                         np.float32
                     )
                     # scale back dem
-                    # geo_raw[..., 0] = geo_raw[..., 0] * (elevation_max - elevation_min) + elevation_min
+                    geo_raw[..., 0] = geo_raw[..., 0] * (elevation_max - elevation_min) + elevation_min
 
                     # calculate other geofeatures
                     dem_sink = compute_dem_sink_channel(geo_raw)
