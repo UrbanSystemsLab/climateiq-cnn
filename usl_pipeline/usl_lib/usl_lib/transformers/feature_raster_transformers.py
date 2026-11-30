@@ -149,16 +149,13 @@ def transform_to_feature_raster_layers(
         elevation_raster.shape + (4,), dtype=numpy.float32
     )
     if len(green_areas_polygons) > 0 and len(soil_classes_polygons) > 0:
-        corrected_soil_classes_polygons = (
-            soil_classes_transformers.transform_soil_classes_as_green_areas(
+        soil_classes_raster = (
+            soil_classes_transformers.rasterize_soil_classes_as_green_areas(
                 elevation.header,
                 green_areas_polygons,
                 soil_classes_polygons,
                 non_green_area_soil_classes={DEFAULT_NON_GREEN_AREA_SOIL_CLASS},
             )
-        )
-        soil_classes_raster = polygon_transformers.rasterize_polygons(
-            elevation.header, corrected_soil_classes_polygons
         )
         soil_classes_raster[elevation_mask_raster == 0] = 0
         green_areas_mask_raster[soil_classes_raster != 0] = 1
