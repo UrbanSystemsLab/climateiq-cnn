@@ -48,9 +48,9 @@ from usl_models.shared import downloader
 # =====================================================================
 # CONFIGURATION — change these for your city / model
 # =====================================================================
-STUDY_AREA = "Chicago_Predictions"
+STUDY_AREA = "USA_NY_NewYork"
 RAINFALL_CONFIGS = [
-    f"Chicago%2FRainfall_Data_{i}.txt" for i in range(1, 10)
+    f"USA_NY_NewYork_config%2FRainfall_Data_{i}.txt" for i in range(1, 10)
 ]  # 9 scenarios
 
 # Model checkpoint
@@ -58,7 +58,7 @@ MODEL_PATH = pathlib.Path("/scratch/hw4402/climateiq_output/semi_new_test_v03_ov
 # Output
 OUTPUT_BUCKET = "climateiq-predictions"  # GCS bucket for results
 OUTPUT_PREFIX = "flood_predictions"  # prefix inside bucket
-LOCAL_OUTPUT_DIR = pathlib.Path("/scratch/hw4402/predict_city_output")
+LOCAL_OUTPUT_DIR = pathlib.Path("/scratch/hw4402/predict_city_output_nyc_dem_no_scale")
 
 # Model params
 CHUNK_SIZE = 1000
@@ -375,46 +375,25 @@ def main():
     print(f"\n  Downloading {total_chunks} feature matrices...")
     geo_cache = {}  # chunk_name -> (geo_tf, H, profile_args)
     for ci, chunk_meta in enumerate(chunk_metadata):
-        feature_url = chunk_meta["feature_matrix_path"]
+        # feature_url = chunk_meta["feature_matrix_path"]
+        
         x_idx = chunk_meta.get("x_index", 0)
         y_idx = chunk_meta.get("y_index", 0)
+        feature_url = f"gs://test-climateiq-study-area-feature-chunks/{STUDY_AREA}/chunk_{x_idx}_{y_idx}.npy"
         chunk_name = feature_url.split("/")[-1].replace(".npy", "")
 
-        geo_raw = downloader.download_as_array(gcs_client, feature_url).astype(
-            np.float32
-        )
-
-        # scale back dem
-        geo_raw[..., 0] = geo_raw[..., 0] * (elevation_max - elevation_min) + elevation_min
-
-        # calculate other geofeatures
-        dem_sink = compute_dem_sink_channel(geo_raw)
-        flow_feats = compute_flow_features(geo_raw, cell_size=cell_size)
-        geospatial = np.concatenate([geo_raw, dem_sink, flow_feats], axis=-1)  # (H, W, 12)
-        H, W = geospatial.shape[:2]
-
-        # Extract valid_mask: pixels outside study area have elevation == -1.0
-        # (ch1/buildings is 0 for parks too, so can't use it as boundary)
-        valid_mask = geo_raw[:, :, 1] == 1  # (H, W) boolean — True inside study area
-        buildings_mask = geo_raw[:, :, 2] > 0.5  # (H, W) boolean — True where buildings
-
-        geo_tf = tf.expand_dims(
-            tf.convert_to_tensor(geospatial, dtype=tf.float32), 0
-        )
+        
 
         chunk_x_origin = chunk_meta.get(
             "x_ll_corner", x_ll_corner + x_idx * chunk_size * cell_size
         )
         chunk_y_origin = chunk_meta.get(
             "y_ll_corner", y_ll_corner + y_idx * chunk_size * cell_size
-        )
-        profile = _make_profile(
-            H, H, crs_str or "", chunk_x_origin, chunk_y_origin, cell_size, H,
-        )
+        )        
 
-        geo_cache[chunk_name] = (geo_tf, profile)
+        geo_cache[chunk_name] = (feature_url, chunk_x_origin, chunk_y_origin)
         if (ci + 1) % 20 == 0 or ci == total_chunks - 1:
-            print(f"    Downloaded {ci+1}/{total_chunks}")
+            print(f"    Loaded {ci+1}/{total_chunks}")
         
 
     LOCAL_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -479,8 +458,33 @@ def main():
                 for i in range(BATCH_SIZE):
                     if not geo_cache_copy:
                         break
-                    chunk_name, (geo_tf, profile) = geo_cache_copy.popitem()
+                    chunk_name, (feature_url, chunk_x_origin, chunk_y_origin) = geo_cache_copy.popitem()
+##################################################################################################3
+                    geo_raw = downloader.download_as_array(gcs_client, feature_url).astype(
+                        np.float32
+                    )
+                    # scale back dem
+                    # geo_raw[..., 0] = geo_raw[..., 0] * (elevation_max - elevation_min) + elevation_min
 
+                    # calculate other geofeatures
+                    dem_sink = compute_dem_sink_channel(geo_raw)
+                    flow_feats = compute_flow_features(geo_raw, cell_size=cell_size)
+                    geospatial = np.concatenate([geo_raw, dem_sink, flow_feats], axis=-1)  # (H, W, 12)
+                    H, W = geospatial.shape[:2]
+
+                    # Extract valid_mask: pixels outside study area have elevation == -1.0
+                    # (ch1/buildings is 0 for parks too, so can't use it as boundary)
+                    valid_mask = geo_raw[:, :, 1] == 1  # (H, W) boolean — True inside study area
+                    buildings_mask = geo_raw[:, :, 2] > 0.5  # (H, W) boolean — True where buildings
+
+                    geo_tf = tf.expand_dims(
+                        tf.convert_to_tensor(geospatial, dtype=tf.float32), 0
+                    )
+
+                    profile = _make_profile(
+                        H, H, crs_str or "", chunk_x_origin, chunk_y_origin, cell_size, H,
+                    )
+########################################################################################################
                     chunk_name_list.append(chunk_name)
                     geo_tf_list.append(geo_tf)
                     profile_list.append(profile)
@@ -518,16 +522,16 @@ def main():
 
                     ########################################################
 
-                    # Upload to GCS
-                    blob_path = (
-                        f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{chunk_name}_peak.tif"
-                    )
-                    try:
-                        upload_single_band_to_gcs(
-                            gcs_client, OUTPUT_BUCKET, blob_path, peak_depth, profile,
-                        )
-                    except Exception as e:
-                        print(f"    WARNING: GCS upload failed: {e}")
+                    # # Upload to GCS
+                    # blob_path = (
+                    #     f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{chunk_name}_peak.tif"
+                    # )
+                    # try:
+                    #     upload_single_band_to_gcs(
+                    #         gcs_client, OUTPUT_BUCKET, blob_path, peak_depth, profile,
+                    #     )
+                    # except Exception as e:
+                    #     print(f"    WARNING: GCS upload failed: {e}")
                     ########################################################
 
         print("Batch Prediction Done!")
@@ -541,23 +545,23 @@ def main():
         mosaic_path = scenario_dir / mosaic_name
         mosaic_and_reproject(chunk_tifs, mosaic_path)
 
-        # Upload mosaic
-        mosaic_blob = f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{mosaic_name}"
-        try:
-            bucket = gcs_client.bucket(OUTPUT_BUCKET)
-            blob = bucket.blob(mosaic_blob)
-            blob.upload_from_filename(str(mosaic_path), content_type="image/tiff")
-            print(f"  Uploaded mosaic: gs://{OUTPUT_BUCKET}/{mosaic_blob}")
-        except Exception as e:
-            print(f"  WARNING: mosaic upload failed: {e}")
+        # # Upload mosaic
+        # mosaic_blob = f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{mosaic_name}"
+        # try:
+        #     bucket = gcs_client.bucket(OUTPUT_BUCKET)
+        #     blob = bucket.blob(mosaic_blob)
+        #     blob.upload_from_filename(str(mosaic_path), content_type="image/tiff")
+        #     print(f"  Uploaded mosaic: gs://{OUTPUT_BUCKET}/{mosaic_blob}")
+        # except Exception as e:
+        #     print(f"  WARNING: mosaic upload failed: {e}")
 
-        # Clean up local files to free disk space
-        for f in chunk_tifs:
-            f.unlink(missing_ok=True)
-        mosaic_path.unlink(missing_ok=True)
-        print(f"  Cleaned up {len(chunk_tifs)+1} local files")
-        scenario_elapsed = time.time() - scenario_start
-        print(f"\n  Scenario {scenario_idx+1} done in {scenario_elapsed:.0f}s")
+        # # Clean up local files to free disk space
+        # for f in chunk_tifs:
+        #     f.unlink(missing_ok=True)
+        # mosaic_path.unlink(missing_ok=True)
+        # print(f"  Cleaned up {len(chunk_tifs)+1} local files")
+        # scenario_elapsed = time.time() - scenario_start
+        # print(f"\n  Scenario {scenario_idx+1} done in {scenario_elapsed:.0f}s")
 
     # ── Final summary ─────────────────────────────────────────────────
     print(f"\n{'='*60}")
