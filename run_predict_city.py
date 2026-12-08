@@ -48,9 +48,9 @@ from usl_models.shared import downloader
 # =====================================================================
 # CONFIGURATION — change these for your city / model
 # =====================================================================
-STUDY_AREA = "USA_NY_NewYork"
+STUDY_AREA = "USA_NY_Manhattan_custom"
 RAINFALL_CONFIGS = [
-    f"USA_NY_NewYork_config%2FRainfall_Data_{i}.txt" for i in range(1, 10)
+    f"USA_NY_Manhattan_custom_config%2FRainfall_Data_{i}.txt" for i in range(1, 10)
 ]  # 9 scenarios
 
 # Model checkpoint
@@ -58,7 +58,7 @@ MODEL_PATH = pathlib.Path("/scratch/hw4402/climateiq_output/semi_new_test_v03_ov
 # Output
 OUTPUT_BUCKET = "climateiq-predictions"  # GCS bucket for results
 OUTPUT_PREFIX = "flood_predictions"  # prefix inside bucket
-LOCAL_OUTPUT_DIR = pathlib.Path("/scratch/hw4402/predict_city_output_nyc_dem_no_scale")
+LOCAL_OUTPUT_DIR = pathlib.Path("/scratch/hw4402/predict_city_output_nyc_dem_last_step")
 
 # Model params
 CHUNK_SIZE = 1000
@@ -500,7 +500,8 @@ def main():
                 }
 
                 prediction_result = predict_patch(data, model, temporal_tf.shape[0], temporal_tf.shape[1]) # [B, T_STEP, H, W, 1]
-                prediction_max = tf.reduce_max(prediction_result, axis=1) # [B, H, W, 1]
+                # prediction_max = tf.reduce_max(prediction_result, axis=1) # [B, H, W, 1]
+                prediction_max = prediction_result[:, -1] # the flooding map we display should be the flooding map at last time step.
 
                 # change buildings flood depth to 0
                 prediction_max = prediction_max * (1 - geospatial_tf[..., 2:3])
@@ -520,19 +521,19 @@ def main():
 
                     print(f"Done prediction for chunk {chunk_name}, with {valid_pct}% valid pixels")
 
-                    ########################################################
+                    #######################################################
 
-                    # # Upload to GCS
-                    # blob_path = (
-                    #     f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{chunk_name}_peak.tif"
-                    # )
-                    # try:
-                    #     upload_single_band_to_gcs(
-                    #         gcs_client, OUTPUT_BUCKET, blob_path, peak_depth, profile,
-                    #     )
-                    # except Exception as e:
-                    #     print(f"    WARNING: GCS upload failed: {e}")
-                    ########################################################
+                    # Upload to GCS
+                    blob_path = (
+                        f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{chunk_name}_peak.tif"
+                    )
+                    try:
+                        upload_single_band_to_gcs(
+                            gcs_client, OUTPUT_BUCKET, blob_path, peak_depth, profile,
+                        )
+                    except Exception as e:
+                        print(f"    WARNING: GCS upload failed: {e}")
+                    #######################################################
 
         print("Batch Prediction Done!")
         ################################################################################
@@ -545,23 +546,23 @@ def main():
         mosaic_path = scenario_dir / mosaic_name
         mosaic_and_reproject(chunk_tifs, mosaic_path)
 
-        # # Upload mosaic
-        # mosaic_blob = f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{mosaic_name}"
-        # try:
-        #     bucket = gcs_client.bucket(OUTPUT_BUCKET)
-        #     blob = bucket.blob(mosaic_blob)
-        #     blob.upload_from_filename(str(mosaic_path), content_type="image/tiff")
-        #     print(f"  Uploaded mosaic: gs://{OUTPUT_BUCKET}/{mosaic_blob}")
-        # except Exception as e:
-        #     print(f"  WARNING: mosaic upload failed: {e}")
+        # Upload mosaic
+        mosaic_blob = f"{OUTPUT_PREFIX}/{STUDY_AREA}/{rainfall_config}/{mosaic_name}"
+        try:
+            bucket = gcs_client.bucket(OUTPUT_BUCKET)
+            blob = bucket.blob(mosaic_blob)
+            blob.upload_from_filename(str(mosaic_path), content_type="image/tiff")
+            print(f"  Uploaded mosaic: gs://{OUTPUT_BUCKET}/{mosaic_blob}")
+        except Exception as e:
+            print(f"  WARNING: mosaic upload failed: {e}")
 
-        # # Clean up local files to free disk space
-        # for f in chunk_tifs:
-        #     f.unlink(missing_ok=True)
-        # mosaic_path.unlink(missing_ok=True)
-        # print(f"  Cleaned up {len(chunk_tifs)+1} local files")
-        # scenario_elapsed = time.time() - scenario_start
-        # print(f"\n  Scenario {scenario_idx+1} done in {scenario_elapsed:.0f}s")
+        # Clean up local files to free disk space
+        for f in chunk_tifs:
+            f.unlink(missing_ok=True)
+        mosaic_path.unlink(missing_ok=True)
+        print(f"  Cleaned up {len(chunk_tifs)+1} local files")
+        scenario_elapsed = time.time() - scenario_start
+        print(f"\n  Scenario {scenario_idx+1} done in {scenario_elapsed:.0f}s")
 
     # ── Final summary ─────────────────────────────────────────────────
     print(f"\n{'='*60}")
