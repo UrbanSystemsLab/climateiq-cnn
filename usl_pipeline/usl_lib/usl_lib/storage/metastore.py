@@ -75,6 +75,8 @@ class StudyArea:
         crs: Coordinate system connecting global geographic coordinates and local
             projected ones.
         state: An optional state of the area reflecting phases of processing in GCP.
+        registration_id: GCS generation of the header.json that registered the area.
+        registered_at: Creation time of that header.json.
     """
 
     name: str
@@ -92,6 +94,8 @@ class StudyArea:
     chunk_size: int | None = None
     chunk_x_count: int | None = None
     chunk_y_count: int | None = None
+    registration_id: str | None = None
+    registered_at: datetime.datetime | None = None
 
     def as_header(self) -> geo_data.ElevationHeader:
         """Represents the study area as a header describing a raster space."""

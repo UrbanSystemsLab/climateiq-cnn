@@ -3,6 +3,8 @@
 import logging
 import os
 
+from usl_lib.shared import area_names
+
 from postprocessing.cli_add_admin_breadcrumbs import add_parent_fields_point_within
 
 _SMALL_WORDS = {
@@ -93,8 +95,11 @@ STATE_FIPS_TO_INFO = {
 def _city_output_folder(city_name, state_fips=None):
     """Build output folder name: USA_{STATE}_{CityPascalCase}.
 
-    Falls back to USA_{CityName} if state_fips is unknown.
+    Canonical area names such as USA_TX_Houston are returned unchanged. Falls back
+    to USA_{CityName} if state_fips is unknown.
     """
+    if area_names.is_canonical_area_name(city_name):
+        return city_name
     pascal = city_name.replace(" ", "")
     if state_fips:
         abbr = STATE_FIPS_TO_INFO.get(str(state_fips), {}).get("abbr")

@@ -1152,13 +1152,15 @@ def test_write_study_area_metadata(mock_storage_client, mock_firestore_client, _
         mock_firestore_client().collection().document().collection().list_documents
     ).return_value = [old_chunk_ref_mock]
 
+    created = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=123000)
     main.write_study_area_metadata(
         functions_framework.CloudEvent(
             {"source": "test", "type": "event"},
             data={
                 "bucket": "bucket",
                 "name": "study_area/header.json",
-                "timeCreated": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                "generation": "1764590400123456",
+                "timeCreated": created.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
             },
         )
     )
@@ -1198,6 +1200,8 @@ def test_write_study_area_metadata(mock_storage_client, mock_firestore_client, _
                     "cell_size": 1.0,
                     "crs": "EPSG:4326",
                     "state": metastore.StudyAreaState.INIT,
+                    "registration_id": "1764590400123456",
+                    "registered_at": created,
                 }
             ),
         ]
@@ -1420,6 +1424,50 @@ def test_write_flood_scenario_metadata(mock_storage_client, mock_firestore_clien
             ),
         ]
     )
+
+
+@pytest.mark.parametrize(
+    "group,area",
+    [("USA_CA_Watsonville_config", "USA_CA_Watsonville"), ("config_name", None)],
+)
+@mock.patch.object(flood_scenarios.prediction_enqueue, "maybe_enqueue", autospec=True)
+@mock.patch.object(error_reporting, "Client", autospec=True)
+@mock.patch.object(firestore, "Client", autospec=True)
+@mock.patch.object(storage, "Client", autospec=True)
+def test_write_flood_scenario_metadata_offers_area_to_prediction(
+    mock_storage_client, mock_firestore_client, _, mock_maybe_enqueue, group, area
+):
+    config_blob = mock.Mock(spec=storage.Blob)
+    config_blob.name = f"{group}/Rainfall_Data_9.txt"
+    config_blob.bucket.name = "bucket"
+    config_blob.open.return_value = io.StringIO(
+        "* * *\n* * *\n* * *\n1\n* * *\n0\t0.1\n"
+    )
+    vector_blob = mock.Mock(spec=storage.Blob)
+    vector_blob.name = f"rainfall/{group}/Rainfall_Data_9.npy"
+    vector_blob.bucket.name = "climateiq-study-area-feature-chunks"
+    mock_storage_client().bucket("").blob.side_effect = [config_blob, vector_blob]
+
+    main.write_flood_scenario_metadata_and_features(
+        functions_framework.CloudEvent(
+            {"source": "test", "type": "event"},
+            data={
+                "bucket": "bucket",
+                "name": f"{group}/Rainfall_Data_9.txt",
+                "timeCreated": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            },
+        )
+    )
+
+    if area is None:
+        mock_maybe_enqueue.assert_not_called()
+    else:
+        mock_maybe_enqueue.assert_called_once_with(
+            mock_firestore_client(),
+            mock_storage_client(),
+            area,
+            created_by="write-citycat-config-data",
+        )
 
 
 @mock.patch.object(error_reporting, "Client", autospec=True)
@@ -2277,6 +2325,83 @@ def test_rescale_feature_matrices_trigger_file_processed_not_all_ready(
     )
 
     mock_db.collection().document().update.assert_not_called()
+
+
+def _rescale_mocks(mock_firestore_client, needs_scaling: bool, ready: int):
+    mock_db = mock_firestore_client()
+    mock_db.collection().document().get().to_dict.return_value = {
+        "col_count": 2,
+        "row_count": 4,
+        "x_ll_corner": 0.0,
+        "y_ll_corner": 0.0,
+        "cell_size": 1.0,
+        "elevation_min": 0.0,
+        "elevation_max": 10.0,
+        "chunk_size": 2,
+        "chunk_x_count": 1,
+        "chunk_y_count": 2,
+    }
+    chunk_ref = mock_db.collection().document().collection().document().get()
+    chunk_ref.exists = True
+    chunk_ref.to_dict.return_value = {"raw_path": "a/b", "needs_scaling": needs_scaling}
+    mock_db.collection().document().collection().where().count().get.return_value = [
+        [mock.MagicMock(value=ready)]
+    ]
+
+    feature_bucket = mock.MagicMock(spec=storage.Bucket)
+    feature_bucket.name = "features"
+    input_mock_blob = mock.MagicMock(spec=storage.Blob)
+    feature_input_fd = io.BytesIO()
+    numpy.save(feature_input_fd, numpy.zeros((2, 2, 8), dtype=numpy.float32))
+    feature_input_fd.seek(0)
+    input_mock_blob.open.return_value = feature_input_fd
+    output_mock_blob = mock.MagicMock(spec=storage.Blob)
+    output_mock_blob.open.return_value = io.BytesIO()
+    feature_bucket.blob.side_effect = [
+        input_mock_blob,
+        output_mock_blob,
+        mock.MagicMock(spec=storage.Blob),
+    ]
+    return mock_db, feature_bucket
+
+
+@pytest.mark.parametrize("needs_scaling", [True, False])
+@mock.patch.object(feature_rescaling.prediction_enqueue, "maybe_enqueue", autospec=True)
+@mock.patch.object(firestore, "Client", autospec=True)
+def test_rescale_feature_matrices_last_chunk_offers_area_to_prediction(
+    mock_firestore_client, mock_maybe_enqueue, needs_scaling
+):
+    """Both the last rescale and a retry after it finish the area."""
+    mock_db, feature_bucket = _rescale_mocks(mock_firestore_client, needs_scaling, 2)
+
+    feature_rescaling._start_feature_rescaling_if_ready(
+        feature_bucket, "TestArea/chunk_0_0.scale_trigger"
+    )
+
+    mock_db.collection().document().update.assert_called_with(
+        {"state": metastore.StudyAreaState.RESCALING_DONE}
+    )
+    mock_maybe_enqueue.assert_called_once_with(
+        mock_db,
+        feature_bucket.client,
+        "TestArea",
+        created_by="rescale-feature-matrix",
+    )
+
+
+@mock.patch.object(feature_rescaling.prediction_enqueue, "maybe_enqueue", autospec=True)
+@mock.patch.object(firestore, "Client", autospec=True)
+def test_rescale_feature_matrices_not_all_ready_doesnt_enqueue(
+    mock_firestore_client, mock_maybe_enqueue
+):
+    mock_db, feature_bucket = _rescale_mocks(mock_firestore_client, False, 1)
+
+    feature_rescaling._start_feature_rescaling_if_ready(
+        feature_bucket, "TestArea/chunk_0_0.scale_trigger"
+    )
+
+    mock_db.collection().document().update.assert_not_called()
+    mock_maybe_enqueue.assert_not_called()
 
 
 @mock.patch.object(firestore, "Client", autospec=True)

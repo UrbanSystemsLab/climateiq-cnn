@@ -7,6 +7,7 @@ from google.cloud import firestore
 from google.cloud import storage
 import functions_framework
 import numpy
+from usl_lib.prediction import enqueue as prediction_enqueue
 from usl_lib.shared.function_runtime import (
     retry_and_report_errors as _retry_and_report_errors,
 )
@@ -102,6 +103,7 @@ def _start_feature_rescaling_if_ready(feature_bucket: storage.Bucket, blob_path:
 
         if not chunk_metadata.needs_scaling:
             logging.info(f"Chunk {study_area_name}/{chunk_name} doesn't need scaling")
+            _finish_if_all_scaled(db, feature_bucket.client, study_area)
             return
 
         logging.info(
@@ -143,22 +145,31 @@ def _start_feature_rescaling_if_ready(feature_bucket: storage.Bucket, blob_path:
         except exceptions.NotFound:
             pass
 
-        # Let's check if all the chunks are rescaled and the whole study area can be
-        # switched to finalized state.
-        if (
-            study_area.chunk_x_count is not None
-            and study_area.chunk_y_count is not None
-        ):
-            expected_chunk_count = study_area.chunk_x_count * study_area.chunk_y_count
-            ready_chunk_count = metastore.StudyArea.count_chunks_in_state(
-                db,
-                study_area_name,
-                metastore.StudyAreaChunkState.FEATURE_MATRIX_READY,
-            )
-            if ready_chunk_count >= expected_chunk_count:
-                metastore.StudyArea.update_state(
-                    db, study_area_name, metastore.StudyAreaState.RESCALING_DONE
-                )
+        _finish_if_all_scaled(db, feature_bucket.client, study_area)
+
+
+def _finish_if_all_scaled(
+    db: firestore.Client,
+    storage_client: storage.Client,
+    study_area: metastore.StudyArea,
+) -> None:
+    """Marks the study area rescaling-done once every chunk is scaled.
+
+    Then offers the area to the stage 3 prediction queue.
+    """
+    if study_area.chunk_x_count is None or study_area.chunk_y_count is None:
+        return
+    expected_chunk_count = study_area.chunk_x_count * study_area.chunk_y_count
+    ready_chunk_count = metastore.StudyArea.count_chunks_in_state(
+        db, study_area.name, metastore.StudyAreaChunkState.FEATURE_MATRIX_READY
+    )
+    if ready_chunk_count >= expected_chunk_count:
+        metastore.StudyArea.update_state(
+            db, study_area.name, metastore.StudyAreaState.RESCALING_DONE
+        )
+        prediction_enqueue.maybe_enqueue(
+            db, storage_client, study_area.name, created_by="rescale-feature-matrix"
+        )
 
 
 @functions_framework.cloud_event
