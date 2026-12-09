@@ -1,34 +1,41 @@
 import os
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-
-import json
 import pathlib
 import numpy as np
-import tensorflow as tf
-import keras
 import matplotlib
+import pandas as pd
+
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
+
+import tensorflow as tf  # noqa: E402
+import keras  # noqa: E402
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 for gpu in tf.config.list_physical_devices("GPU"):
     tf.config.experimental.set_memory_growth(gpu, True)
 
-from usl_models.flood_ml.model import FloodModel
-from usl_models.flood_ml.model import SpatialAttention
-from usl_models.flood_ml.dataset import load_dataset_windowed_patches
-from usl_models.flood_ml.Eva_sup import *
-import pandas as pd
+from usl_models.flood_ml.model import FloodModel  # noqa: E402
+from usl_models.flood_ml.dataset import load_dataset_windowed_patches  # noqa: E402
+from usl_models.flood_ml.Eva_sup import (  # noqa: E402
+    masked_mae,
+    masked_CSI,
+    masked_NSE,
+    masked_SSIM,
+    percentail_peak,
+)
 
 SEED = 42
 keras.utils.set_random_seed(SEED)
 
 FILECACHE_DIR = pathlib.Path("/scratch/hw4402/climateiq_filecache_us")
-OUTPUT_DIR = pathlib.Path("/scratch/hw4402/climateiq_output/semi_physical_test/evaluation_hourly")
+OUTPUT_DIR = pathlib.Path(
+    "/scratch/hw4402/climateiq_output/semi_physical_test/evaluation_hourly"
+)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-PATCH_SIZE   = 256
+PATCH_SIZE = 256
 N_FLOOD_MAPS = 5
-M_RAINFALL   = 6
+M_RAINFALL = 6
 N_STEMPS = 12
 N_SAMPLES = 1000  # batches — more = more reliable correlation estimate
 
@@ -42,7 +49,8 @@ CHECKPOINTS = {
 Atlanta = [
     "Atlanta-Atlanta_config/Rainfall_Data_1.txt",
     "Atlanta-Atlanta_config/Rainfall_Data_2.txt",
-    "Atlanta-Atlanta_config/Rainfall_Data_5.txt",]
+    "Atlanta-Atlanta_config/Rainfall_Data_5.txt",
+]
 Phoenix_SM = [
     # Phoenix SM (4 scenarios)
     "Phoenix_SM-PHX_SM/Rainfall_Data_1.txt",
@@ -83,10 +91,11 @@ Lafayettee = [
     "Lafayette_LA-Lafayette_config/Rainfall_Data_5.txt",
 ]
 
-Boise = [# Boise ID (13 timesteps, 1 chunk each)
+Boise = [  # Boise ID (13 timesteps, 1 chunk each)
     "Boise_ID-Boise_config/Rainfall_Data_1.txt",
     "Boise_ID-Boise_config/Rainfall_Data_2.txt",
-    "Boise_ID-Boise_config/Rainfall_Data_5.txt",]
+    "Boise_ID-Boise_config/Rainfall_Data_5.txt",
+]
 
 Navarre = [
     # Navarre FL (13 timesteps, 1-2 chunks each)
@@ -101,8 +110,29 @@ New_Orleans = [
     "New_Orleans-New_Orleans_config/Rainfall_Data_5.txt",
 ]
 
-all_sim_list = [Atlanta, Phoenix_SM, Manhattan, Phoenix_PV, Denton, Lafayettee, Boise, Navarre, New_Orleans]
-city_names = ["Atlanta", "Phoenix_SM", "Manhattan", "Phoenix_PV", "Denton", "Lafayettee", "Boise", "Navarre", "New_Orleans"]
+all_sim_list = [
+    Atlanta,
+    Phoenix_SM,
+    Manhattan,
+    Phoenix_PV,
+    Denton,
+    Lafayettee,
+    Boise,
+    Navarre,
+    New_Orleans,
+]
+city_names = [
+    "Atlanta",
+    "Phoenix_SM",
+    "Manhattan",
+    "Phoenix_PV",
+    "Denton",
+    "Lafayettee",
+    "Boise",
+    "Navarre",
+    "New_Orleans",
+]
+
 
 def build_model():
     params = FloodModel.Params(
@@ -120,17 +150,19 @@ def build_model():
     )
     m = FloodModel(params=params, spatial_dims=(PATCH_SIZE, PATCH_SIZE))
     dummy = {
-        "geospatial":     tf.zeros((1, PATCH_SIZE, PATCH_SIZE, 12)),
+        "geospatial": tf.zeros((1, PATCH_SIZE, PATCH_SIZE, 12)),
         "spatiotemporal": tf.zeros((1, N_FLOOD_MAPS, PATCH_SIZE, PATCH_SIZE, 1)),
-        "temporal":       tf.zeros((1, N_FLOOD_MAPS, M_RAINFALL)),
+        "temporal": tf.zeros((1, N_FLOOD_MAPS, M_RAINFALL)),
     }
     _ = m._model(dummy)
     return m
-    
+
+
 def load_weights(model, path):
     data = np.load(str(path))
     model._model.set_weights([data[f"w{i:02d}"] for i in range(len(data.files))])
     print(f"  Loaded {len(data.files)} weights from {path.parent.name}")
+
 
 def load_val_ds(sims, split="test"):
     return load_dataset_windowed_patches(
@@ -151,15 +183,13 @@ def load_val_ds(sims, split="test"):
         temporal_feature_version=2,
     )
 
+
 def predict_n_steps(model, inputs, n_steps):
     keras_model = model._model
     geospatial = inputs["geospatial"]
     temporal = inputs["temporal"]
     st = inputs["spatiotemporal"]
 
-    batch_size = tf.shape(st)[0]
-    h, w = st.shape[2], st.shape[3]
-    cumul_F = tf.zeros((batch_size, h, w, 1), dtype=tf.float32)
     has_temporal_per_step = len(temporal.shape) == 4
 
     preds = []
@@ -172,7 +202,7 @@ def predict_n_steps(model, inputs, n_steps):
                 "temporal": temporal_k,
                 "spatiotemporal": st,
             },
-            training=False
+            training=False,
         )
         pred = tf.nn.relu(pred)
         # pred, cumul_F = keras_model.green_ampt_gate(pred, geospatial, cumul_F)
@@ -180,6 +210,7 @@ def predict_n_steps(model, inputs, n_steps):
 
         st = tf.concat([st[:, 1:, :, :, :], pred[:, tf.newaxis, :, :, :]], axis=1)
     return tf.stack(preds, axis=1)
+
 
 def get_metrics(all_preds, all_labels):
     flood_mask = [0.05, False]
@@ -236,16 +267,17 @@ def get_metrics(all_preds, all_labels):
         "med_ssim": med_ssim,
         "dan_ssim": dan_ssim,
         "top_k_peak_correlation": top_k_peak_correlation,
-        "n_samples": len(all_preds)
+        "n_samples": len(all_preds),
     }
     return evaluation_result
+
 
 best_model_path = list(CHECKPOINTS.items())[0][1]
 model = build_model()
 load_weights(model, best_model_path)
 
 for sim_idx, sim in enumerate(all_sim_list):
-    
+
     city_name = city_names[sim_idx]
     print("testing city: ", city_name)
 
@@ -253,9 +285,9 @@ for sim_idx, sim in enumerate(all_sim_list):
     save_dir.mkdir(parents=True, exist_ok=True)
 
     ds = load_val_ds(sim)
-    
-    pred_time_split = [[] for _ in range(N_STEMPS + 1)]
-    label_time_split = [[] for _ in range(N_STEMPS + 1)]
+
+    pred_time_split: list[list[tf.Tensor]] = [[] for _ in range(N_STEMPS + 1)]
+    label_time_split: list[list[tf.Tensor]] = [[] for _ in range(N_STEMPS + 1)]
 
     for inputs, labels in ds.take(N_SAMPLES):
         try:
@@ -264,14 +296,16 @@ for sim_idx, sim in enumerate(all_sim_list):
             for i in range(N_STEMPS):
                 pred_time_split[i].append(pred[:, i])
                 label_time_split[i].append(labels[:, i])
-            
+
             pred_max = tf.reduce_max(pred, axis=1)
             ###########################################
             # GET percentail value map:
-            
+
             # tensor_pred = tf.transpose(pred, perm=[0, 2, 3, 1])
             # T = tf.shape(tensor_pred)[-1]
-            # k = tf.maximum(tf.cast(tf.math.ceil(0.20*tf.cast(T, tf.float32)), tf.int32), 1)
+            # k = tf.maximum(
+            #     tf.cast(tf.math.ceil(0.20*tf.cast(T, tf.float32)), tf.int32), 1
+            # )
             # top_values, _ = tf.math.top_k(tensor_pred, k=k, sorted=True)
 
             # percential_max = top_values[..., -1] # [B, H, W, 1]
@@ -281,21 +315,21 @@ for sim_idx, sim in enumerate(all_sim_list):
             pred_time_split[-1].append(pred_max)
             # pred_time_split[-1].append(percential_max)
             label_time_split[-1].append(label_max)
-        except:
+        except Exception:
             print("some error occurs")
             continue
-    
+
     if len(label_time_split[0]) == 0:
         print("no data for the city, continue next city...")
     else:
         pred_time_concated = [tf.concat(p, axis=0) for p in pred_time_split]
-        label_time_concated = [tf.concat(l, axis=0) for l in label_time_split]   
-        
+        label_time_concated = [tf.concat(lbl, axis=0) for lbl in label_time_split]
+
         all_eval = []
         for i in range(N_STEMPS + 1):
             p = label_time_concated[i]
-            l = pred_time_concated[i]
-            evaluation_metrics = get_metrics(p, l)
+            lbl = pred_time_concated[i]
+            evaluation_metrics = get_metrics(p, lbl)
             all_eval.append(evaluation_metrics)
         df = pd.DataFrame(all_eval)
         df.to_csv(save_dir / "evaluation_metrics.csv", index=False)

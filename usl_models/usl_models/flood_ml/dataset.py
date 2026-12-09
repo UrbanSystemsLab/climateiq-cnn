@@ -1269,7 +1269,7 @@ def load_dataset_windowed_patches(
 
             # Step 5. Yield temporal windows for each valid patch
             for y0, x0 in valid_patches:
-                
+
                 geo_patch = _extract_patch(geospatial_full, y0, x0, is_3d=False)
                 geo_tensor = tf.convert_to_tensor(geo_patch, dtype=tf.float32)
 
@@ -1288,7 +1288,9 @@ def load_dataset_windowed_patches(
                     try:
                         if include_labels:
                             label_step = labels_tensor[t]  # (H, W) — current timestep
-                            is_dry = float(label_step.numpy().max()) < min_label_max_depth
+                            is_dry = (
+                                float(label_step.numpy().max()) < min_label_max_depth
+                            )
                             if is_dry:
                                 if dry_timestep_fraction <= 0.0:
                                     continue
@@ -1343,7 +1345,8 @@ def load_dataset_windowed_patches(
                                 f"(expected {expected_geospatial_shape}), "
                                 f"temporal.shape={tuple(window_temporal.shape)} "
                                 f"(expected {expected_temporal_shape}), "
-                                f"spatiotemporal.shape={tuple(window_spatiotemporal.shape)} "
+                                "spatiotemporal.shape="
+                                f"{tuple(window_spatiotemporal.shape)} "
                                 f"(expected {expected_spatiotemporal_shape})",
                                 flush=True,
                             )
@@ -1359,14 +1362,16 @@ def load_dataset_windowed_patches(
                             if n_future_steps == 1:
                                 yield window_input, labels_tensor[t]
                             else:
-                                yield window_input, labels_tensor[t : t + n_future_steps]
+                                yield window_input, labels_tensor[
+                                    t : t + n_future_steps
+                                ]
                         else:
                             empty_label = tf.zeros(
                                 (patch_size, patch_size), dtype=tf.float32
                             )
-                    
+
                             yield window_input, empty_label
-                    except:
+                    except Exception:
                         continue
 
     # Build dataset
@@ -1422,6 +1427,7 @@ def _extract_spatiotemporal_patch(
 
     return tf.expand_dims(tf.concat([zeros, data], axis=0), axis=-1)
 
+
 if __name__ == "__main__":
 
     FILECACHE_DIR = pathlib.Path("/scratch/hw4402/climateiq_filecache_us")
@@ -1431,14 +1437,19 @@ if __name__ == "__main__":
 
     PATCH_SIZE = 256
     PATCH_STRIDE = 128
-    BATCH_SIZE = 8   # reverted from 6 — batch 4 had 16x better MAE (0.012 vs 0.197)
+    BATCH_SIZE = 8  # reverted from 6 — batch 4 had 16x better MAE (0.012 vs 0.197)
     EPOCHS = 100  # ROUND 5 ABLATION — V3 loss only, validate before long run
     N_FLOOD_MAPS = 5
     M_RAINFALL = 6
-    N_FUTURE_STEPS = 6  # 13 → 0 windows (last_t = T - n_future = 13 - 13 = 0); 12 gives last_t=1 per chunk
-    DEPTH_CAP = 4.0  # metres — raised from 2.5; covers Atlanta peak (~4.4m capped at 4m)
-                    # Manhattan 5-7m ponding in closed canyons above this are outliers
-    DRY_TIMESTEP_FRACTION = 0.12  # calibrated from prior best run to avoid dry-step dominance
+    # 13 → 0 windows (last_t = T - n_future = 13 - 13 = 0); 12 gives last_t=1 per chunk
+    N_FUTURE_STEPS = 6
+    DEPTH_CAP = (
+        4.0  # metres — raised from 2.5; covers Atlanta peak (~4.4m capped at 4m)
+    )
+    # Manhattan 5-7m ponding in closed canyons above this are outliers
+    DRY_TIMESTEP_FRACTION = (
+        0.12  # calibrated from prior best run to avoid dry-step dominance
+    )
 
     old_sims = [
         # Atlanta (3 scenarios)
@@ -1461,11 +1472,12 @@ if __name__ == "__main__":
         "Manhattan-Manhattan_config/Rainfall_Data_19.txt",
         # Phoenix PV (2 scenarios)
         "Phoenix_PV-PHX_PV/Rainfall_Data_1.txt",
-        "Phoenix_PV-PHX_PV/Rainfall_Data_5.txt",]
+        "Phoenix_PV-PHX_PV/Rainfall_Data_5.txt",
+    ]
 
     # ── New cities (never seen by model) ─────────────────────────────────
     new_sims = [
-            # Denton TX (13 timesteps, 1 chunk each)
+        # Denton TX (13 timesteps, 1 chunk each)
         "Denton_TX-Denton_config/Rainfall_Data_1.txt",
         "Denton_TX-Denton_config/Rainfall_Data_2.txt",
         "Denton_TX-Denton_config/Rainfall_Data_5.txt",
@@ -1484,14 +1496,18 @@ if __name__ == "__main__":
         # New Orleans
         "New_Orleans-New_Orleans_config/Rainfall_Data_1.txt",
         "New_Orleans-New_Orleans_config/Rainfall_Data_2.txt",
-        "New_Orleans-New_Orleans_config/Rainfall_Data_5.txt",]
+        "New_Orleans-New_Orleans_config/Rainfall_Data_5.txt",
+    ]
 
     # BASELINE TRAINING: Only old cities for clean comparison
     # Filter to only existing sims
     old_sims = [s for s in old_sims if (FILECACHE_DIR / s).exists()]
     new_sims = [s for s in new_sims if (FILECACHE_DIR / s).exists()]
     sim_names = old_sims + new_sims  # All cities — learning new flow channels
-    # print(f"BASELINE TRAINING: {len(sim_names)} old city simulations (batch_size={BATCH_SIZE})")
+    # print(
+    #     f"BASELINE TRAINING: {len(sim_names)} old city simulations "
+    #     f"(batch_size={BATCH_SIZE})"
+    # )
     # for s in sim_names:
     #     print(f"  {s}")
 
@@ -1507,8 +1523,8 @@ if __name__ == "__main__":
         n_flood_maps=N_FLOOD_MAPS,
         m_rainfall=M_RAINFALL,
         max_patches_per_chunk=None,
-        min_flood_fraction=0.12,    # ≥1% flooded pixels — excludes all-dry patches
-        min_max_depth=0.05,         # lowered from 0.1 — include early onset patches
+        min_flood_fraction=0.12,  # ≥1% flooded pixels — excludes all-dry patches
+        min_max_depth=0.05,  # lowered from 0.1 — include early onset patches
         min_label_max_depth=0.001,  # lowered from 0.01 — include very early flood onset
         n_future_steps=N_FUTURE_STEPS,
         dry_timestep_fraction=DRY_TIMESTEP_FRACTION if split == "train" else 0.0,
@@ -1527,4 +1543,4 @@ if __name__ == "__main__":
         print("geofeature shape is:", geo.shape)
         print("temporal feature shape is:", temp.shape)
         print("spatiotemporal feature shape is:", spatemp.shape)
-        i+=1
+        i += 1

@@ -1,21 +1,14 @@
 """tf.data.Datasets for training FloodML model on CityCAT data."""
 
-import logging
 import random
 import pathlib
 import numpy as np
 from scipy.ndimage import uniform_filter
-from typing import Any, Iterator, Tuple
 
-from google.cloud import firestore  # type:ignore[attr-defined]
-from google.cloud import storage  # type:ignore[attr-defined]
 import tensorflow as tf
 
 from usl_models.flood_ml import constants
-from usl_models.flood_ml import metastore
 from usl_models.flood_ml import model
-from usl_models.shared import downloader
-import random
 
 np.random.seed(constants.RANDOM_SEED)
 random.seed(constants.RANDOM_SEED)
@@ -26,6 +19,7 @@ LABEL_DIRNAME = "labels"
 CHUNK_PER_CYCLE = 30
 SAMPLE_PER_CHUNK_CYCLE = 30
 
+
 def _extract_temporal(t: int, n: int, temporal: tf.Tensor) -> tf.Tensor:
     """Generate inputs for a sliding time window of length `n`."""
     (_, D) = temporal.shape
@@ -33,10 +27,12 @@ def _extract_temporal(t: int, n: int, temporal: tf.Tensor) -> tf.Tensor:
     data = temporal[max(t - n, 0) : t]
     return tf.concat([zeros, data], axis=0)
 
+
 def _load_geo_with_sink(path, cell_size: float = 2.0) -> np.ndarray:
     """Load geospatial .npy and append physics channels → (H, W, 12)."""
     geo = np.load(path).astype(np.float32)
     return _compute_all_geo_features(geo, cell_size)
+
 
 def _compute_all_geo_features(geo_np: np.ndarray, cell_size: float = 2.0) -> np.ndarray:
     """Append DEM sink (ch9) and flow features (ch10-11) to raw geo (H,W,9).
@@ -46,6 +42,7 @@ def _compute_all_geo_features(geo_np: np.ndarray, cell_size: float = 2.0) -> np.
     sink = compute_dem_sink_channel(geo_np)  # (H, W, 1)
     flow = compute_flow_features(geo_np, cell_size)  # (H, W, 2)
     return np.concatenate([geo_np, sink, flow], axis=-1)
+
 
 def compute_dem_sink_channel(geo_np: np.ndarray) -> np.ndarray:
     """Compute DEM sink depth as a 10th geospatial channel.
@@ -81,6 +78,7 @@ def compute_dem_sink_channel(geo_np: np.ndarray) -> np.ndarray:
         else np.zeros(geo_np.shape[:2], dtype=np.float32)
     )
     return ch[:, :, np.newaxis]  # (H, W, 1)
+
 
 def compute_flow_features(geo_np: np.ndarray, cell_size: float = 2.0) -> np.ndarray:
     """D8 flow direction + flow accumulation via whitebox on the chunk DEM.
@@ -188,6 +186,7 @@ def compute_flow_features(geo_np: np.ndarray, cell_size: float = 2.0) -> np.ndar
     )
     return np.zeros((H, W, 2), dtype=np.float32)
 
+
 def _build_temporal_tensor_v2(temporal_vec: np.ndarray) -> tf.Tensor:
     """Build 6-channel temporal tensor from raw rainfall vector.
 
@@ -222,6 +221,7 @@ def _build_temporal_tensor_v2(temporal_vec: np.ndarray) -> tf.Tensor:
     )  # (T, 6)
     return tf.constant(feat, dtype=tf.float32)
 
+
 def _extract_spatiotemporal_patch(
     t: int, n: int, labels: tf.Tensor, patch_size: int
 ) -> tf.Tensor:
@@ -237,6 +237,7 @@ def _extract_spatiotemporal_patch(
         data = tf.zeros((0, patch_size, patch_size), dtype=tf.float32)
 
     return tf.expand_dims(tf.concat([zeros, data], axis=0), axis=-1)
+
 
 def load_dataset_windowed_patches(
     filecache_dir: pathlib.Path,
@@ -312,8 +313,6 @@ def load_dataset_windowed_patches(
     if stride is None:
         stride = patch_size
 
-    H, W = constants.MAP_HEIGHT, constants.MAP_WIDTH
-
     def _is_valid_patch(labels_patch: np.ndarray) -> bool:
         """Check if patch contains meaningful flood data."""
         # labels_patch shape: (T, patch_h, patch_w)
@@ -369,16 +368,16 @@ def load_dataset_windowed_patches(
         # Step 2. Shuffle chunk keys
         if shuffle:
             random.shuffle(all_keys)
-        
+
         # Step 3. Get all sample index
-        sample_row_count = int((constants.MAP_HEIGHT - patch_size)/stride + 1)
-        sample_column_count = int((constants.MAP_WIDTH - patch_size)/stride + 1)
+        sample_row_count = int((constants.MAP_HEIGHT - patch_size) / stride + 1)
+        sample_column_count = int((constants.MAP_WIDTH - patch_size) / stride + 1)
 
         full_chunk_sample_lists = []
         for i in range(len(all_keys)):
             sample_lists = []
             k = all_keys[i]
-            label_path = k[0]/ dataset_split / LABEL_DIRNAME / f"{k[1]}.npy"
+            label_path = k[0] / dataset_split / LABEL_DIRNAME / f"{k[1]}.npy"
             geofeature_path = k[0] / dataset_split / FEATURE_DIRNAME / f"{k[1]}.npy"
             temporal_path = k[0] / TEMPORAL_FILENAME
 
@@ -393,23 +392,32 @@ def load_dataset_windowed_patches(
                         for c in range(sample_column_count):
                             sample_lists.append([j, r, c])
             else:
-                # if avaiable time steps are more than 4, then select the first two and last two time step
+                # if avaiable time steps are more than 4, then select the first two
+                # and last two time step
                 for r in range(sample_row_count):
                     for c in range(sample_column_count):
                         sample_lists.append([0, r, c])
                         sample_lists.append([1, r, c])
-                        sample_lists.append([samples_available_steps-2, r, c])
-                        sample_lists.append([samples_available_steps-1, r, c])
+                        sample_lists.append([samples_available_steps - 2, r, c])
+                        sample_lists.append([samples_available_steps - 1, r, c])
                 if dataset_split == "train":
                     # randomly select the middle time steps
-                    samples_steps = np.array(range(2, samples_available_steps-2))
+                    samples_steps = np.array(range(2, samples_available_steps - 2))
                 else:
-                    samples_steps = np.array(range(2, samples_available_steps-2, max(3, int(samples_available_steps/5))))
+                    samples_steps = np.array(
+                        range(
+                            2,
+                            samples_available_steps - 2,
+                            max(3, int(samples_available_steps / 5)),
+                        )
+                    )
                 if samples_steps.shape[0] == 0:
                     continue
                 else:
                     if dataset_split == "train":
-                        samples_selected = samples_steps[np.random.rand(samples_steps.shape[0])<=0.3]
+                        samples_selected = samples_steps[
+                            np.random.rand(samples_steps.shape[0]) <= 0.3
+                        ]
                     else:
                         samples_selected = samples_steps
                     for j in samples_selected:
@@ -420,18 +428,21 @@ def load_dataset_windowed_patches(
                 selected_patches = np.array(range(0, len(sample_lists)))
                 if shuffle:
                     np.random.shuffle(selected_patches)
-                chunk_sample_lists = [sample_lists[sample_idx] for sample_idx in selected_patches[0: max_patches_per_chunk]]
+                chunk_sample_lists = [
+                    sample_lists[sample_idx]
+                    for sample_idx in selected_patches[0:max_patches_per_chunk]
+                ]
             else:
                 chunk_sample_lists = [s for s in sample_lists]
-            
+
             if shuffle:
                 random.shuffle(chunk_sample_lists)
-            
+
             chunk_dic = {
                 "geofeature_path": geofeature_path,
                 "temporal_path": temporal_path,
                 "label_path": label_path,
-                "sample_list": chunk_sample_lists
+                "sample_list": chunk_sample_lists,
             }
 
             full_chunk_sample_lists.append(chunk_dic)
@@ -439,7 +450,9 @@ def load_dataset_windowed_patches(
         # for c in full_chunk_sample_lists:
         #     print(c)
         while True:
-            full_chunk_sample_lists = [c for c in full_chunk_sample_lists if len(c["sample_list"]) > 0]
+            full_chunk_sample_lists = [
+                c for c in full_chunk_sample_lists if len(c["sample_list"]) > 0
+            ]
             if len(full_chunk_sample_lists) == 0:
                 break
             if shuffle:
@@ -459,7 +472,9 @@ def load_dataset_windowed_patches(
                 chunk_samples = chunk["sample_list"]
 
                 # get geofeatures
-                geospatial_full = _load_geo_with_sink(chunk["geofeature_path"])  # (H, W, 10)
+                geospatial_full = _load_geo_with_sink(
+                    chunk["geofeature_path"]
+                )  # (H, W, 10)
 
                 # get temporal data
                 temporal_vec = np.load(chunk["temporal_path"])
@@ -477,7 +492,7 @@ def load_dataset_windowed_patches(
                             [m_rainfall, 1],
                         )
                     )
-                
+
                 # get label
                 label_arr = np.load(chunk["label_path"])  # (H, W, T)
                 labels_full = np.transpose(label_arr, (2, 0, 1))  # (T, H, W)
@@ -486,7 +501,7 @@ def load_dataset_windowed_patches(
                 geofeature_data_list.append(geospatial_full)
                 temporal_data_list.append(temporal_tensor)
                 label_data_list.append(labels_full)
-            
+
             # get samples, each selected chunk generate 10 samples
             for sample_idx in range(SAMPLE_PER_CHUNK_CYCLE):
                 for s in range(len(geofeature_data_list)):
@@ -508,8 +523,10 @@ def load_dataset_windowed_patches(
                     # get patch data
 
                     # get patch label
-                    labels_patch = labels_full[:, y0:y0+patch_size, x0:x0+patch_size]
-                    if not _is_valid_patch(labels_patch[t:t+n_future_steps]):
+                    labels_patch = labels_full[
+                        :, y0 : y0 + patch_size, x0 : x0 + patch_size
+                    ]
+                    if not _is_valid_patch(labels_patch[t : t + n_future_steps]):
                         if dataset_split == "train":
                             random_possible = np.random.rand()
                             if random_possible > 0.15:
@@ -535,7 +552,7 @@ def load_dataset_windowed_patches(
                             n_flood_maps,
                             m_rainfall,
                         )
-                    
+
                     # get patch geofeature
                     geo_patch = _extract_patch(geospatial_full, y0, x0, is_3d=False)
                     geo_tensor = tf.convert_to_tensor(geo_patch, dtype=tf.float32)
@@ -548,8 +565,8 @@ def load_dataset_windowed_patches(
 
                     # get the spatiotemporal historical flooding map
                     window_spatiotemporal = _extract_spatiotemporal_patch(
-                                    t, n_flood_maps, labels_tensor, patch_size
-                                )
+                        t, n_flood_maps, labels_tensor, patch_size
+                    )
                     expected_spatiotemporal_shape = (
                         n_flood_maps,
                         patch_size,
@@ -571,7 +588,8 @@ def load_dataset_windowed_patches(
                             f"(expected {expected_geospatial_shape}), "
                             f"temporal.shape={tuple(window_temporal.shape)} "
                             f"(expected {expected_temporal_shape}), "
-                            f"spatiotemporal.shape={tuple(window_spatiotemporal.shape)} "
+                            "spatiotemporal.shape="
+                            f"{tuple(window_spatiotemporal.shape)} "
                             f"(expected {expected_spatiotemporal_shape})",
                             flush=True,
                         )
@@ -639,14 +657,19 @@ if __name__ == "__main__":
 
     PATCH_SIZE = 256
     PATCH_STRIDE = 128
-    BATCH_SIZE = 8   # reverted from 6 — batch 4 had 16x better MAE (0.012 vs 0.197)
+    BATCH_SIZE = 8  # reverted from 6 — batch 4 had 16x better MAE (0.012 vs 0.197)
     EPOCHS = 100  # ROUND 5 ABLATION — V3 loss only, validate before long run
     N_FLOOD_MAPS = 5
     M_RAINFALL = 6
-    N_FUTURE_STEPS = 6  # 13 → 0 windows (last_t = T - n_future = 13 - 13 = 0); 12 gives last_t=1 per chunk
-    DEPTH_CAP = 4.0  # metres — raised from 2.5; covers Atlanta peak (~4.4m capped at 4m)
-                    # Manhattan 5-7m ponding in closed canyons above this are outliers
-    DRY_TIMESTEP_FRACTION = 0.12  # calibrated from prior best run to avoid dry-step dominance
+    # 13 → 0 windows (last_t = T - n_future = 13 - 13 = 0); 12 gives last_t=1 per chunk
+    N_FUTURE_STEPS = 6
+    DEPTH_CAP = (
+        4.0  # metres — raised from 2.5; covers Atlanta peak (~4.4m capped at 4m)
+    )
+    # Manhattan 5-7m ponding in closed canyons above this are outliers
+    DRY_TIMESTEP_FRACTION = (
+        0.12  # calibrated from prior best run to avoid dry-step dominance
+    )
 
     old_sims = [
         # Atlanta (3 scenarios)
@@ -669,11 +692,12 @@ if __name__ == "__main__":
         "Manhattan-Manhattan_config/Rainfall_Data_19.txt",
         # Phoenix PV (2 scenarios)
         "Phoenix_PV-PHX_PV/Rainfall_Data_1.txt",
-        "Phoenix_PV-PHX_PV/Rainfall_Data_5.txt",]
+        "Phoenix_PV-PHX_PV/Rainfall_Data_5.txt",
+    ]
 
     # ── New cities (never seen by model) ─────────────────────────────────
     new_sims = [
-            # Denton TX (13 timesteps, 1 chunk each)
+        # Denton TX (13 timesteps, 1 chunk each)
         "Denton_TX-Denton_config/Rainfall_Data_1.txt",
         "Denton_TX-Denton_config/Rainfall_Data_2.txt",
         "Denton_TX-Denton_config/Rainfall_Data_5.txt",
@@ -692,14 +716,18 @@ if __name__ == "__main__":
         # New Orleans
         "New_Orleans-New_Orleans_config/Rainfall_Data_1.txt",
         "New_Orleans-New_Orleans_config/Rainfall_Data_2.txt",
-        "New_Orleans-New_Orleans_config/Rainfall_Data_5.txt",]
+        "New_Orleans-New_Orleans_config/Rainfall_Data_5.txt",
+    ]
 
     # BASELINE TRAINING: Only old cities for clean comparison
     # Filter to only existing sims
     old_sims = [s for s in old_sims if (FILECACHE_DIR / s).exists()]
     new_sims = [s for s in new_sims if (FILECACHE_DIR / s).exists()]
     sim_names = old_sims + new_sims  # All cities — learning new flow channels
-    # print(f"BASELINE TRAINING: {len(sim_names)} old city simulations (batch_size={BATCH_SIZE})")
+    # print(
+    #     f"BASELINE TRAINING: {len(sim_names)} old city simulations "
+    #     f"(batch_size={BATCH_SIZE})"
+    # )
     # for s in sim_names:
     #     print(f"  {s}")
 
@@ -715,8 +743,8 @@ if __name__ == "__main__":
         n_flood_maps=N_FLOOD_MAPS,
         m_rainfall=M_RAINFALL,
         max_patches_per_chunk=None,
-        min_flood_fraction=0.12,    # ≥1% flooded pixels — excludes all-dry patches
-        min_max_depth=0.05,         # lowered from 0.1 — include early onset patches
+        min_flood_fraction=0.12,  # ≥1% flooded pixels — excludes all-dry patches
+        min_max_depth=0.05,  # lowered from 0.1 — include early onset patches
         min_label_max_depth=0.001,  # lowered from 0.01 — include very early flood onset
         n_future_steps=N_FUTURE_STEPS,
         dry_timestep_fraction=DRY_TIMESTEP_FRACTION if split == "train" else 0.0,
@@ -733,6 +761,6 @@ if __name__ == "__main__":
         print("geofeature shape is:", geo.shape)
         print("temporal feature shape is:", temp.shape)
         print("spatiotemporal feature shape is:", spatemp.shape)
-        i+=1
+        i += 1
         # print(geo[..., 0])
         # break

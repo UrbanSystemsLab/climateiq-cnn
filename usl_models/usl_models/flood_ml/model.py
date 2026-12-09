@@ -18,7 +18,8 @@ Activation: TypeAlias = Literal["relu", "sigmoid", "tanh", "softmax", "linear"]
 PadMode: TypeAlias = Literal["REFLECT", "CONSTANT"]
 RESOLUTION = 2
 REVOLVESTEPS = 30
-EPS = 1e-7 
+EPS = 1e-7
+
 
 @register_keras_serializable()
 class SpatialAttention(layers.Layer):
@@ -511,8 +512,10 @@ class FloodPhysicConvLSTM(keras.Model):
     Changes to old model:
     1. Changed from depth prediction -> velocity prediction + depth calculation;
     2. Removed Green Ampt Gate -> added a NN layer to predict infiltration;
-    3. Added a layer for geofeature extraction (same size), then shortcut to velocity prediction;
-    4. Training process changed from fixed lenght prediction to varied length prediction.
+    3. Added a layer for geofeature extraction (same size), then shortcut to
+       velocity prediction;
+    4. Training process changed from fixed lenght prediction to varied length
+       prediction.
     5. Loss function removed peak value punishment
 
     The architecture is an autoregressive ConvLSTM. Spatiotemporal and
@@ -559,7 +562,13 @@ class FloodPhysicConvLSTM(keras.Model):
         core[1, 0, 0, 2] = 1
         core[0, 1, 1, 3] = 1
 
-        self.core_layer = layers.Conv2D(filters=4, kernel_size=(3, 3), padding='valid', use_bias=False, trainable=False)
+        self.core_layer = layers.Conv2D(
+            filters=4,
+            kernel_size=(3, 3),
+            padding="valid",
+            use_bias=False,
+            trainable=False,
+        )
         self.core_layer.build(input_shape=(None, None, None, 4))
         self.core_layer.set_weights([core])
 
@@ -569,11 +578,15 @@ class FloodPhysicConvLSTM(keras.Model):
         v_core[1, 0, 0, 0] = 1
         v_core[0, 1, 1, 1] = 1
 
-        self.v_core_layer = layers.Conv2D(filters=2, kernel_size=(3, 3), padding='valid', use_bias=False, trainable=False)
+        self.v_core_layer = layers.Conv2D(
+            filters=2,
+            kernel_size=(3, 3),
+            padding="valid",
+            use_bias=False,
+            trainable=False,
+        )
         self.v_core_layer.build(input_shape=(None, None, None, 2))
         self.v_core_layer.set_weights([v_core])
-        
-
 
         # CNN padding config
         K_PAD = 2  # 5x5 kernel means 2-pixel padding
@@ -678,7 +691,6 @@ class FloodPhysicConvLSTM(keras.Model):
                 ),
                 pad_layers.Pad2D(cnn_pad, mode="REFLECT"),
                 layers.Conv2D(12, 5, padding="valid", activation=activation),
-
                 pad_layers.Pad2D(cnn_pad, mode="REFLECT"),
                 layers.Conv2D(12, 5, padding="valid", activation=activation),
             ],
@@ -798,7 +810,9 @@ class FloodPhysicConvLSTM(keras.Model):
         # docstring for the design tradeoff versus arch-v3-experiment's
         # softmax-based gate.
         self.output_s_conv = LearnedVelocityGate(name="learned_velocity_gate")
-        self.infil_transp_conv = layers.Conv2D(1, 3, padding="same", activation="linear")
+        self.infil_transp_conv = layers.Conv2D(
+            1, 3, padding="same", activation="linear"
+        )
 
         # Physics-based infiltration correction (no trainable weights)
         self.green_ampt_gate = GreenAmptGate(name="green_ampt_gate")
@@ -825,13 +839,12 @@ class FloodPhysicConvLSTM(keras.Model):
 
         current_depth = input["spatiotemporal"][:, -1]
 
-        new_dem = geospatial[:, :, :, 0:1] - tf.reduce_min(geospatial[:, :, :, 0:1], axis=(1, 2, 3), keepdims=True)
+        new_dem = geospatial[:, :, :, 0:1] - tf.reduce_min(
+            geospatial[:, :, :, 0:1], axis=(1, 2, 3), keepdims=True
+        )
         new_dem = new_dem + 4 * geospatial[:, :, :, 2:3]
 
-        geospatial = tf.concat([
-            new_dem, 
-            geospatial[:, :, :, 1:]
-        ], axis=-1)
+        geospatial = tf.concat([new_dem, geospatial[:, :, :, 1:]], axis=-1)
 
         N = self._params.n_flood_maps
 
@@ -911,49 +924,57 @@ class FloodPhysicConvLSTM(keras.Model):
             x = self.decoder_bn2b(x)
             x = self.decoder_refine(x)
             x = self.decoder_refine_bn(x)
-        
+
         #######################################################
-        # need to modify here: 
+        # need to modify here:
         # the speed direction s_d, output [B, H, W, 2]
         flood_d = self.output_d_conv(x)
         # the speed for 4 direction s_8: output [B, H, W, 2]
-        flood_s = self.output_s_conv(x) # [B, H, W, 2]
+        flood_s = self.output_s_conv(x)  # [B, H, W, 2]
 
         flood_velocity = flood_d * flood_s
 
         # the infiltration
         infiltration_transpiration = self.infil_transp_conv(x)
 
-        step_time = 300 / REVOLVESTEPS # in seconds
         # the rainfall: rain_rate
-        rain_volume = rain_rate[:, -1] * RESOLUTION**2 * 300 / REVOLVESTEPS # cubic meters per time step
+        rain_volume = (
+            rain_rate[:, -1] * RESOLUTION**2 * 300 / REVOLVESTEPS
+        )  # cubic meters per time step
         infil_transp_volume = infiltration_transpiration * RESOLUTION**2 / REVOLVESTEPS
 
         adj_v = tf.pad(flood_velocity, [[0, 0], [1, 1], [1, 1], [0, 0]], mode="REFLECT")
         adj_v = self.v_core_layer(adj_v)
-        
+
         for i in range(REVOLVESTEPS):
 
             self_out = tf.nn.relu(flood_velocity) * current_depth * RESOLUTION
 
             adj_out = tf.nn.relu(-1 * adj_v) * current_depth * RESOLUTION
 
-            total_out = tf.reduce_sum(self_out, axis=-1, keepdims=True) + tf.reduce_sum(adj_out, axis=-1, keepdims=True)
-            out_rate = tf.clip_by_value((current_depth * RESOLUTION**2 + EPS) / (total_out + EPS), 0, 1)
+            total_out = tf.reduce_sum(self_out, axis=-1, keepdims=True) + tf.reduce_sum(
+                adj_out, axis=-1, keepdims=True
+            )
+            out_rate = tf.clip_by_value(
+                (current_depth * RESOLUTION**2 + EPS) / (total_out + EPS), 0, 1
+            )
 
             self_out = self_out * out_rate
             adj_out = adj_out * out_rate
 
-            out_flow = tf.concat([self_out, adj_out], axis=-1) # [B, H, W, 4]
-            in_flow = tf.pad(out_flow, [[0, 0], [1, 1], [1, 1], [0, 0]], mode="REFLECT") 
-            in_flow = self.core_layer(in_flow) # [B, H, W, 4]
+            out_flow = tf.concat([self_out, adj_out], axis=-1)  # [B, H, W, 4]
+            in_flow = tf.pad(out_flow, [[0, 0], [1, 1], [1, 1], [0, 0]], mode="REFLECT")
+            in_flow = self.core_layer(in_flow)  # [B, H, W, 4]
 
-            volume_change = tf.reduce_sum(in_flow - out_flow, axis=-1, keepdims=True) + rain_volume -  infil_transp_volume
+            volume_change = (
+                tf.reduce_sum(in_flow - out_flow, axis=-1, keepdims=True)
+                + rain_volume
+                - infil_transp_volume
+            )
 
-            current_depth = tf.nn.relu(current_depth + volume_change/(RESOLUTION**2))
+            current_depth = tf.nn.relu(current_depth + volume_change / (RESOLUTION**2))
 
         return current_depth
-
 
     def call_n(self, full_input: FloodModel.Input, n: int = 1) -> tf.Tensor:
         """Runs the entire autoregressive model.
@@ -985,9 +1006,6 @@ class FloodPhysicConvLSTM(keras.Model):
         # This array stores the n predictions.
         predictions = tf.TensorArray(tf.float32, size=n)
 
-        # Cumulative infiltration F — resets to zero at t=0 each simulation.
-        cumul_F = tf.zeros((B, H, W, 1), dtype=tf.float32)
-
         # We use 1-indexing for simplicity. Time step t represents the t-th flood
         # prediction.
         # TODO: consider using tf.while_loop to support serializing this function.
@@ -1001,7 +1019,9 @@ class FloodPhysicConvLSTM(keras.Model):
             prediction = tf.nn.relu(prediction)  # enforce non-negative depth
 
             # Green-Ampt infiltration correction — subtracts what soil absorbs
-            # prediction, cumul_F = self.green_ampt_gate(prediction, geospatial, cumul_F)
+            # prediction, cumul_F = self.green_ampt_gate(
+            #     prediction, geospatial, cumul_F
+            # )
 
             predictions = predictions.write(t - 1, prediction)
 
@@ -1035,6 +1055,7 @@ class FloodPhysicConvLSTM(keras.Model):
             ],
             axis=1,
         )
+
     @staticmethod
     def _normalize_labels(y):
         """Normalize labels to (B, K, H, W, 1) regardless of input shape."""
@@ -1093,7 +1114,6 @@ class FloodPhysicConvLSTM(keras.Model):
         y_steps = self._normalize_labels(y)
         # Unstack along step axis → Python list with static length K.
         # Avoids tf.while_loop dynamic-shape XLA issues.
-        
 
         y_step_list = tf.unstack(y_steps, axis=1)
         if len(y_step_list) > 1:
@@ -1104,11 +1124,6 @@ class FloodPhysicConvLSTM(keras.Model):
 
         with tf.GradientTape() as tape:
             batch_size = tf.shape(spatiotemporal)[0]
-            # Cumulative infiltration F starts at zero each simulation
-            cumul_F = tf.zeros(
-                (batch_size, self._spatial_height, self._spatial_width, 1),
-                dtype=tf.float32,
-            )
 
             total_loss = tf.constant(0.0)
             st = spatiotemporal
@@ -1142,7 +1157,7 @@ class FloodPhysicConvLSTM(keras.Model):
                 time_weight = 1.0 + 0.3 * k
 
                 # total_loss += time_weight * (step_loss + 0.2 * mass_loss)
-                total_loss += (time_weight * step_loss)
+                total_loss += time_weight * step_loss
 
                 # Feed corrected prediction back: clip at 4.0m to match GT depth cap
                 # (was 2.5m which caused hard ceiling — pred never learned >2.5m)
@@ -1194,10 +1209,6 @@ class FloodPhysicConvLSTM(keras.Model):
         has_temporal_per_step = len(temporal.shape) == 4
 
         batch_size = tf.shape(spatiotemporal)[0]
-        cumul_F = tf.zeros(
-            (batch_size, self._spatial_height, self._spatial_width, 1),
-            dtype=tf.float32,
-        )
 
         total_loss = tf.constant(0.0)
         st = spatiotemporal

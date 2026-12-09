@@ -88,20 +88,44 @@ PROJECT = "climateiq-test"
 
 # ── New cities (never seen by model) ─────────────────────────────────
 sim_names = []
-# sim_names = sim_names + [f"USA_TX_Houston-USA_TX_Houston_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
+# sim_names = sim_names + [
+#     f"USA_TX_Houston-USA_TX_Houston_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
 sim_names = [
     "USA_MD_Baltimore-USA_MD_Baltimore_config/Rainfall_Data_1.txt",
-    "USA_MD_Baltimore-USA_MD_Baltimore_config/Rainfall_Data_2.txt"
+    "USA_MD_Baltimore-USA_MD_Baltimore_config/Rainfall_Data_2.txt",
 ]
 
-# sim_names = sim_names + [f"Manhattan-Manhattan_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
-# sim_names = sim_names + [f"Phoenix_PV-PHX_PV/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
+# sim_names = sim_names + [
+#     f"Manhattan-Manhattan_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
+# sim_names = sim_names + [
+#     f"Phoenix_PV-PHX_PV/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
 
-# sim_names = sim_names + [f"Denton_TX-Denton_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
-# sim_names = sim_names + [f"Lafayette_LA-Lafayette_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
-# sim_names = sim_names + [f"Boise_ID-Boise_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
-# sim_names = sim_names + [f"Navarre_FL-Navarre_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
-# sim_names = sim_names + [f"New_Orleans-New_Orleans_config/Rainfall_Data_{str(i+1)}.txt" for i in range(29)]
+# sim_names = sim_names + [
+#     f"Denton_TX-Denton_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
+# sim_names = sim_names + [
+#     f"Lafayette_LA-Lafayette_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
+# sim_names = sim_names + [
+#     f"Boise_ID-Boise_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
+# sim_names = sim_names + [
+#     f"Navarre_FL-Navarre_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
+# sim_names = sim_names + [
+#     f"New_Orleans-New_Orleans_config/Rainfall_Data_{str(i+1)}.txt"
+#     for i in range(29)
+# ]
 
 
 def main():
@@ -124,8 +148,8 @@ def main():
             dataset_splits=["train", "val", "test"],
             allow_missing_sim=True,
         )
-# gs://test-climateiq-flood-simulation-output/USA_MD_Baltimore/chunk_15_14/USA_MD_Baltimore_config/Rainfall_Data_2.txt
-# gs://test-climateiq-flood-simulation-output/Atlanta/chunk_1_1/Atlanta_config/Rainfall_Data_1.txt
+    # gs://test-climateiq-flood-simulation-output/USA_MD_Baltimore/chunk_15_14/USA_MD_Baltimore_config/Rainfall_Data_2.txt
+    # gs://test-climateiq-flood-simulation-output/Atlanta/chunk_1_1/Atlanta_config/Rainfall_Data_1.txt
     print("Done.")
 
 

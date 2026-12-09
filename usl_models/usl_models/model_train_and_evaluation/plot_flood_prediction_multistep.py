@@ -8,27 +8,29 @@ rows — ground truth, prediction, difference — and one column per step.
 """
 
 import os
-os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
-
 import argparse
-import math
 import pathlib
 import random
 import numpy as np
-import tensorflow as tf
-import keras
 import matplotlib
+
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
+
+import tensorflow as tf  # noqa: E402
+import keras  # noqa: E402
+
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import matplotlib.gridspec as gridspec
-from matplotlib.colors import PowerNorm
+import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.gridspec as gridspec  # noqa: E402
+from matplotlib.colors import PowerNorm  # noqa: E402
 
 for gpu in tf.config.list_physical_devices("GPU"):
     tf.config.experimental.set_memory_growth(gpu, True)
 
-from usl_models.flood_ml.model import FloodModel
-from usl_models.flood_ml.model import SpatialAttention
-from usl_models.flood_ml.dataset_improved import load_dataset_windowed_patches
+from usl_models.flood_ml.model import FloodModel  # noqa: E402
+from usl_models.flood_ml.dataset_improved import (  # noqa: E402
+    load_dataset_windowed_patches,
+)
 
 FILECACHE_DIR = pathlib.Path("../../climateiq_filecache_us")
 
@@ -44,11 +46,11 @@ CHECKPOINT_PATH = pathlib.Path(
     "../../climateiq_output/semi_physical_test_6_steps_no_mass_loss/weights_ordered.npz"
 )
 
-PATCH_SIZE   = 1000
+PATCH_SIZE = 1000
 N_FLOOD_MAPS = 5
-M_RAINFALL   = 6
-N_STEPS = 12            # autoregressive rollout length
-EXAMPLES_PER_CITY = 10   # figures to generate per city
+M_RAINFALL = 6
+N_STEPS = 12  # autoregressive rollout length
+EXAMPLES_PER_CITY = 10  # figures to generate per city
 # RANDOM_SEED = 42        # fixed seed so example selection is reproducible
 
 # Only plot examples whose ground-truth max flood depth (m), across all
@@ -76,11 +78,13 @@ def robust_vmax(arr, percentile, min_vmax=1e-3):
     """Returns a percentile-based vmax, robust to a few extreme outlier pixels."""
     return max(float(np.percentile(arr, percentile)), min_vmax)
 
+
 # test 1 step
 Atlanta = [
     "Atlanta-Atlanta_config/Rainfall_Data_1.txt",
     "Atlanta-Atlanta_config/Rainfall_Data_2.txt",
-    "Atlanta-Atlanta_config/Rainfall_Data_5.txt",]
+    "Atlanta-Atlanta_config/Rainfall_Data_5.txt",
+]
 Phoenix_SM = [
     # Phoenix SM (4 scenarios)
     "Phoenix_SM-PHX_SM/Rainfall_Data_1.txt",
@@ -121,10 +125,11 @@ Lafayettee = [
     "Lafayette_LA-Lafayette_config/Rainfall_Data_5.txt",
 ]
 
-Boise = [# Boise ID (13 timesteps, 1 chunk each)
+Boise = [  # Boise ID (13 timesteps, 1 chunk each)
     "Boise_ID-Boise_config/Rainfall_Data_1.txt",
     "Boise_ID-Boise_config/Rainfall_Data_2.txt",
-    "Boise_ID-Boise_config/Rainfall_Data_5.txt",]
+    "Boise_ID-Boise_config/Rainfall_Data_5.txt",
+]
 
 Navarre = [
     # Navarre FL (13 timesteps, 1-2 chunks each)
@@ -157,8 +162,26 @@ New_Orleans = [
 #     "CapeTown_Watershed_1-CapeTown_config/Rainfall_Data_20.txt",
 # ]
 
-TEST_SIMS = [Atlanta, Phoenix_SM, Manhattan, Phoenix_PV, Denton, Lafayettee, Boise, Navarre]
-city_names = ["Atlanta", "Phoenix_SM", "Manhattan", "Phoenix_PV", "Denton", "Lafayettee", "Boise", "Navarre"]
+TEST_SIMS = [
+    Atlanta,
+    Phoenix_SM,
+    Manhattan,
+    Phoenix_PV,
+    Denton,
+    Lafayettee,
+    Boise,
+    Navarre,
+]
+city_names = [
+    "Atlanta",
+    "Phoenix_SM",
+    "Manhattan",
+    "Phoenix_PV",
+    "Denton",
+    "Lafayettee",
+    "Boise",
+    "Navarre",
+]
 
 
 def build_model():
@@ -177,9 +200,9 @@ def build_model():
     )
     m = FloodModel(params=params, spatial_dims=(PATCH_SIZE, PATCH_SIZE))
     dummy = {
-        "geospatial":     tf.zeros((1, PATCH_SIZE, PATCH_SIZE, 12)),
+        "geospatial": tf.zeros((1, PATCH_SIZE, PATCH_SIZE, 12)),
         "spatiotemporal": tf.zeros((1, N_FLOOD_MAPS, PATCH_SIZE, PATCH_SIZE, 1)),
-        "temporal":       tf.zeros((1, N_FLOOD_MAPS, M_RAINFALL)),
+        "temporal": tf.zeros((1, N_FLOOD_MAPS, M_RAINFALL)),
     }
     _ = m._model(dummy)
     return m
@@ -195,6 +218,7 @@ def load_weights(model, path):
     data = np.load(str(path))
     model._model.set_weights([data[f"w{i:02d}"] for i in range(len(data.files))])
     print(f"  Loaded {len(data.files)} weights from {path.parent.name}")
+
 
 def load_test_ds(sim_list, n_future_steps):
     return load_dataset_windowed_patches(
@@ -234,9 +258,6 @@ def predict_n_steps(model, inputs, n_steps):
     temporal = inputs["temporal"]
     st = inputs["spatiotemporal"]
 
-    batch_size = tf.shape(st)[0]
-    h, w = st.shape[2], st.shape[3]
-    cumul_F = tf.zeros((batch_size, h, w, 1), dtype=tf.float32)
     has_temporal_per_step = len(temporal.shape) == 4
 
     preds = []
@@ -309,7 +330,9 @@ def plot_example_block(
         gt_im = img_axes[0, t].imshow(label[t], norm=gt_norm, cmap="Blues")
         img_axes[0, t].set_title(f"t={t + 1}", fontsize=8)
         pred_im = img_axes[1, t].imshow(pred[t], norm=pred_norm, cmap="Blues")
-        diff_im = img_axes[2, t].imshow(diff[t], vmin=-diff_max, vmax=diff_max, cmap="RdBu_r")
+        diff_im = img_axes[2, t].imshow(
+            diff[t], vmin=-diff_max, vmax=diff_max, cmap="RdBu_r"
+        )
 
     gt_im = img_axes[0, max_col].imshow(gt_max_map, norm=gt_norm, cmap="Blues")
     img_axes[0, max_col].set_title("Max", fontsize=8)
@@ -330,8 +353,16 @@ def plot_example_block(
             spine.set_linewidth(1.5)
 
     fig = img_axes[0, 0].figure
-    fig.colorbar(gt_im, cax=cbar_ax_gt, label=f"GT depth (m)\n(clip p{DEPTH_COLOR_PERCENTILE:g}, shared w/ pred)")
-    fig.colorbar(pred_im, cax=cbar_ax_pred, label=f"Pred depth (m)\n(clip p{DEPTH_COLOR_PERCENTILE:g}, shared w/ GT)")
+    fig.colorbar(
+        gt_im,
+        cax=cbar_ax_gt,
+        label=f"GT depth (m)\n(clip p{DEPTH_COLOR_PERCENTILE:g}, shared w/ pred)",
+    )
+    fig.colorbar(
+        pred_im,
+        cax=cbar_ax_pred,
+        label=f"Pred depth (m)\n(clip p{DEPTH_COLOR_PERCENTILE:g}, shared w/ GT)",
+    )
     fig.colorbar(diff_im, cax=cbar_ax_diff, label="Δ Depth (m)")
     for cax in (cbar_ax_gt, cbar_ax_pred, cbar_ax_diff):
         cax.tick_params(labelsize=7)
@@ -339,11 +370,17 @@ def plot_example_block(
 
     header_ax.axis("off")
     header_ax.text(
-        0.5, 0.5,
-        f"GT: max={label.max():.3f}  min={label.min():.3f}  mean={label.mean():.3f} m   |   "
-        f"Pred: max={pred.max():.3f}  min={pred.min():.3f}  mean={pred.mean():.3f} m   |   "
+        0.5,
+        0.5,
+        f"GT: max={label.max():.3f}  min={label.min():.3f}  "
+        f"mean={label.mean():.3f} m   |   "
+        f"Pred: max={pred.max():.3f}  min={pred.min():.3f}  "
+        f"mean={pred.mean():.3f} m   |   "
         f"MAE={mae:.4f} m",
-        ha="center", va="center", fontsize=9, transform=header_ax.transAxes,
+        ha="center",
+        va="center",
+        fontsize=9,
+        transform=header_ax.transAxes,
     )
 
 
@@ -366,27 +403,37 @@ def plot_city_multistep(city_name, examples, out_path):
     # +1 column for the pixelwise max-over-time map, +1 for the colorbars.
     fig = plt.figure(figsize=(1.9 * (n_steps + 1) + 1.3, 2.3 * 3 * n_examples))
     gs = gridspec.GridSpec(
-        rows_per_example * n_examples, n_steps + 2,
+        rows_per_example * n_examples,
+        n_steps + 2,
         height_ratios=[0.5, 1, 1, 1] * n_examples,
         width_ratios=[1] * n_steps + [1, 0.12],
-        hspace=0.45, wspace=0.08,
+        hspace=0.45,
+        wspace=0.08,
         figure=fig,
     )
 
     for e, example in enumerate(examples):
         base = rows_per_example * e
         header_ax = fig.add_subplot(gs[base, :-1])
-        img_axes = np.array([
-            [fig.add_subplot(gs[base + 1 + row, t]) for t in range(n_steps + 1)]
-            for row in range(3)
-        ])
+        img_axes = np.array(
+            [
+                [fig.add_subplot(gs[base + 1 + row, t]) for t in range(n_steps + 1)]
+                for row in range(3)
+            ]
+        )
         cbar_ax_gt = fig.add_subplot(gs[base + 1, -1])
         cbar_ax_pred = fig.add_subplot(gs[base + 2, -1])
         cbar_ax_diff = fig.add_subplot(gs[base + 3, -1])
 
         plot_example_block(
-            img_axes, header_ax, cbar_ax_gt, cbar_ax_pred, cbar_ax_diff,
-            example["pred"], example["label"], example["mae"],
+            img_axes,
+            header_ax,
+            cbar_ax_gt,
+            cbar_ax_pred,
+            cbar_ax_diff,
+            example["pred"],
+            example["label"],
+            example["mae"],
         )
 
     fig.suptitle(f"{city_name} — {n_examples} test examples", fontsize=13, y=0.995)
@@ -442,11 +489,13 @@ def collect_city_examples(model, city_sims, max_examples, n_steps):
         pred_seq = predict_n_steps(model, inputs, n_steps)
         pred = np.clip(pred_seq.numpy(), 0, 4).squeeze(axis=-1)[0]  # [n_steps, H, W]
         mae = float(np.abs(pred - label).mean())
-        examples.append({
-            "pred": pred,
-            "label": label,
-            "mae": mae,
-        })
+        examples.append(
+            {
+                "pred": pred,
+                "label": label,
+                "mae": mae,
+            }
+        )
 
     return examples
 
@@ -495,7 +544,10 @@ def main():
 
         examples = collect_city_examples(model, city_sims, EXAMPLES_PER_CITY, N_STEPS)
         if not examples:
-            print(f"  No valid {N_STEPS}-step test patches found for {city_name}, skipping.")
+            print(
+                f"  No valid {N_STEPS}-step test patches found for {city_name}, "
+                "skipping."
+            )
             continue
 
         out_path = OUTPUT_DIR / f"{city_name}_multistep_examples.png"
