@@ -150,6 +150,26 @@ def test_study_area_delete_all_chunks():
     assert mock_doc_ref.delete.call_count == 3
 
 
+def test_study_area_count_chunks_in_state():
+    mock_db = mock.MagicMock()
+    mock_agg = mock.MagicMock(value=42)
+    mock_db.collection().document().collection().where().count().get.return_value = [
+        [mock_agg]
+    ]
+
+    count = metastore.StudyArea.count_chunks_in_state(
+        mock_db,
+        "TestStudyArea",
+        metastore.StudyAreaChunkState.FEATURE_MATRIX_READY,
+    )
+    assert count == 42
+    where_call = mock_db.collection().document().collection().where.call_args
+    field_filter = where_call.kwargs["filter"]
+    assert field_filter.field_path == "state"
+    assert field_filter.op_string == "=="
+    assert field_filter.value == str(metastore.StudyAreaChunkState.FEATURE_MATRIX_READY)
+
+
 def test_study_area_chunk_get_if_exists():
     mock_db = mock.MagicMock()
     chunk_doc_mock = mock_db.collection().document().collection().document().get()

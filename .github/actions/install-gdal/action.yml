@@ -1,0 +1,12 @@
+name: Install GDAL
+description: Install gdal-bin and libgdal-dev from the Ubuntu archive.
+runs:
+  using: composite
+  steps:
+    - name: apt install gdal
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends gdal-bin libgdal-dev
+        echo "libgdal $(gdal-config --version)"
