@@ -1,0 +1,7 @@
+# The job image and CI. The Dockerfile adds tensorflow[and-cuda]; usl_lib and
+# usl_models come from the checkout. TensorFlow 2.22 needs NumPy 2.
+google-cloud-storage==2.16.0
+numpy==2.2.6
+rasterio==1.3.11
+scipy==1.13.1
+whitebox==2.3.6

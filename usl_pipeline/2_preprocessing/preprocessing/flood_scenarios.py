@@ -7,6 +7,8 @@ from google.cloud import storage
 import functions_framework
 import numpy
 from numpy.typing import NDArray
+from usl_lib.prediction import enqueue as prediction_enqueue
+from usl_lib.prediction import manifest as prediction_manifest
 from usl_lib.readers import config_readers
 from usl_lib.shared.function_runtime import (
     retry_and_report_errors as _retry_and_report_errors,
@@ -57,6 +59,12 @@ def write_flood_scenario_metadata_and_features(
             # File names should be in the form <parent_config_name>/<file_name>
             parent_config_name=file_name.parent.name,
         ).set(db)
+
+        area = prediction_manifest.area_of_config_group(file_name.parent.name)
+        if area is not None:
+            prediction_enqueue.maybe_enqueue(
+                db, storage_client, area, created_by="write-citycat-config-data"
+            )
 
 
 def _rain_config_as_vector(rain_fd: TextIO) -> Tuple[NDArray, int]:

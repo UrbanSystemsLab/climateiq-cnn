@@ -19,3 +19,7 @@ FLOOD_SIMULATION_CONFIG_BUCKET = (
 LABEL_CHUNKS_BUCKET = (
     os.environ.get("BUCKET_PREFIX", "") + "climateiq-study-area-label-chunks"
 )
+PREDICTIONS_BUCKET = os.environ.get("BUCKET_PREFIX", "") + "climateiq-predictions"
+PREDICTION_JOBS_BUCKET = (
+    os.environ.get("BUCKET_PREFIX", "") + "climateiq-prediction-jobs"
+)

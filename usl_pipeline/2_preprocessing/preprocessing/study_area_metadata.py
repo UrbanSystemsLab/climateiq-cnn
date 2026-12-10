@@ -1,5 +1,6 @@
 """Records a study area when its header is uploaded."""
 
+import datetime
 import pathlib
 from google.cloud import firestore
 from google.cloud import storage
@@ -46,5 +47,9 @@ def write_study_area_metadata(cloud_event: functions_framework.CloudEvent) -> No
             y_ll_corner=header.y_ll_corner,
             cell_size=header.cell_size,
             crs=header.crs.to_string() if header.crs is not None else None,
+            registration_id=cloud_event.data.get("generation"),
+            registered_at=datetime.datetime.fromisoformat(
+                cloud_event.data["timeCreated"]
+            ),
         )
         study_area.set(db)
