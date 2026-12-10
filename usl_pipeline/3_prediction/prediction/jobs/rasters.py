@@ -1,6 +1,7 @@
 """Chunk GeoTIFFs and the WGS84 mosaic of a scenario."""
 
 import dataclasses
+import math
 import os
 import pathlib
 import tempfile
@@ -50,12 +51,32 @@ def _tmp_beside(path: pathlib.Path) -> str:
     return tmp
 
 
+def missing_blocks(path: str | pathlib.Path) -> int:
+    """Number of band 1 blocks that have no bytes in the file."""
+    with rasterio.open(str(path)) as src:
+        bh, bw = src.block_shapes[0]
+        nx, ny = math.ceil(src.width / bw), math.ceil(src.height / bh)
+        return sum(
+            1
+            for y in range(ny)
+            for x in range(nx)
+            if not int(src.get_tag_item(f"BLOCK_SIZE_{x}_{y}", "TIFF", bidx=1) or 0)
+        )
+
+
 def write_tif_atomic(path: pathlib.Path, data: np.ndarray, profile: dict) -> None:
-    """Writes a GeoTIFF that appears only once complete."""
+    """Writes a GeoTIFF that appears only once complete.
+
+    Raises:
+        OSError: GDAL dropped blocks while writing.
+    """
     tmp = _tmp_beside(path)
     try:
         with rasterio.open(tmp, "w", **profile) as dst:
-            dst.write(data.astype(np.float32), 1)
+            dst.write(data.astype(np.float32, copy=False), 1)
+        missing = missing_blocks(tmp)
+        if missing:
+            raise OSError(f"{path}: {missing} blocks missing after write")
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -169,12 +190,6 @@ def mosaic_and_reproject(
         "tiled": True,
         "blockxsize": 256,
         "blockysize": 256,
+        "BIGTIFF": "IF_SAFER",
     }
-    tmp = _tmp_beside(output_path)
-    try:
-        with rasterio.open(tmp, "w", **dst_profile) as dst:
-            dst.write(dst_data)
-        os.replace(tmp, output_path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    write_tif_atomic(output_path, dst_data[0], dst_profile)

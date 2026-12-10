@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import rasterio
 from rasterio.transform import Affine
 from rasterio.warp import Resampling, calculate_default_transform, reproject
@@ -129,7 +130,18 @@ def test_mosaic_matches_reference(tmp_path):
         assert src.crs.to_string() == "EPSG:4326"
         assert src.transform == expected_transform
     np.testing.assert_array_equal(got, expected)
+    assert rasters.missing_blocks(out) == 0
     assert list(tmp_path.glob(".*.tmp")) == []
+
+
+def test_write_rejects_missing_blocks(tmp_path):
+    profile = rasters.chunk_profile(conftest.CRS, 0.0, 0.0, conftest.CELL, 600)
+    path = tmp_path / "sparse.tif"
+    with pytest.raises(OSError, match="9 blocks missing"):
+        rasters.write_tif_atomic(
+            path, np.full((600, 600), np.nan, np.float32), profile | {"SPARSE_OK": True}
+        )
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_grid_keeps_skipped_chunks(tmp_path):
