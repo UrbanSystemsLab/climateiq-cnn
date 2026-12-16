@@ -6,10 +6,10 @@ Takes a city from raw geodata to flood predictions on the ClimateIQ dashboard. F
 |---|---|---|---|---|
 | 1 | Add area | Cloud Run job `add-area` | by hand | `1_add_area/` |
 | 2 | Preprocessing | 12 Cloud Functions | Stage 1's uploads | `2_preprocessing/` |
-| 3 | Prediction | On-prem HPC cluster | by hand | `../usl_models/`, see `3_prediction/README.md` |
+| 3 | Prediction | Slurm jobs on NYU Torch | Cron poller on the `climateiq-prediction-jobs` queue | `3_prediction/` |
 | 4 | Post-processing | 3 Cloud Functions | Stage 3's uploads | `4_postprocessing/` |
 
-`usl_lib/` is shared by stages 1, 2 and 4.
+`usl_lib/` is shared by all four stages.
 
 **Conventions**
 - `<area>` is a study area name, `<ISO3>_<STATE>_<City>`, for example `USA_GA_Atlanta`. An area built from a supplied boundary instead of the urban areas shapefile ends in `_custom`, for example `USA_NY_Manhattan_custom`.
@@ -53,7 +53,7 @@ Each function runs on an upload to the bucket shown, unless marked otherwise.
 
 ## Stage 3: Prediction
 
-Manual. See `3_prediction/README.md`.
+Stage 2 queues an area once its chunks are rescaled and its 9 rainfall configs are written, when `PREDICTION_AUTO_ENQUEUE` is set. Otherwise queue it with `python -m usl_lib.prediction.enqueue AREA`. See `3_prediction/README.md`.
 
 ## Stage 4: Post-processing
 

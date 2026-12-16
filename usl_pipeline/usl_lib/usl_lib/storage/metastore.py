@@ -6,7 +6,7 @@ import itertools
 import logging
 import math
 import random
-from typing import Iterable
+from typing import Iterable, cast
 import urllib.parse
 
 from google.cloud import firestore
@@ -75,6 +75,8 @@ class StudyArea:
         crs: Coordinate system connecting global geographic coordinates and local
             projected ones.
         state: An optional state of the area reflecting phases of processing in GCP.
+        registration_id: GCS generation of the header.json that registered the area.
+        registered_at: Creation time of that header.json.
     """
 
     name: str
@@ -92,6 +94,8 @@ class StudyArea:
     chunk_size: int | None = None
     chunk_x_count: int | None = None
     chunk_y_count: int | None = None
+    registration_id: str | None = None
+    registered_at: datetime.datetime | None = None
 
     def as_header(self) -> geo_data.ElevationHeader:
         """Represents the study area as a header describing a raster space."""
@@ -143,7 +147,10 @@ class StudyArea:
     @staticmethod
     def get_ref(db: firestore.Client, name: str) -> firestore.DocumentReference:
         """Retrieve a Firestore reference to the study area with the given name."""
-        return db.collection(STUDY_AREAS).document(name)
+        return cast(
+            firestore.DocumentReference,
+            db.collection(STUDY_AREAS).document(name),
+        )
 
     @staticmethod
     def update_min_max_elevation(
@@ -572,8 +579,11 @@ class FloodScenarioConfig:
     def get_ref(db: firestore.Client, name: str) -> firestore.DocumentReference:
         """Retrieve a Firestore reference to the flood config with the given name."""
         # Escape the name to avoid characters not allowed in IDs such as slashes.
-        return db.collection(CITY_CAT_RAINFALL_CONFIG).document(
-            urllib.parse.quote(name, safe=())
+        return cast(
+            firestore.DocumentReference,
+            db.collection(CITY_CAT_RAINFALL_CONFIG).document(
+                urllib.parse.quote(name, safe=())
+            ),
         )
 
 
@@ -631,8 +641,9 @@ class HeatScenarioConfig:
     def get_ref(db: firestore.Client, name: str) -> firestore.DocumentReference:
         """Retrieve a Firestore reference to the heat config with the given name."""
         # Escape the name to avoid characters not allowed in IDs such as slashes.
-        return db.collection(WRF_HEAT_CONFIG).document(
-            urllib.parse.quote(name, safe=())
+        return cast(
+            firestore.DocumentReference,
+            db.collection(WRF_HEAT_CONFIG).document(urllib.parse.quote(name, safe=())),
         )
 
 
@@ -692,8 +703,11 @@ class Simulation:
         db: firestore.Client, study_area_name: str, config_path: str
     ) -> firestore.DocumentReference:
         """Retrieves a reference for the simulation for the given study are & config."""
-        return db.collection(SIMULATIONS).document(
-            urllib.parse.quote(f"{study_area_name}-{config_path}", safe=())
+        return cast(
+            firestore.DocumentReference,
+            db.collection(SIMULATIONS).document(
+                urllib.parse.quote(f"{study_area_name}-{config_path}", safe=())
+            ),
         )
 
 

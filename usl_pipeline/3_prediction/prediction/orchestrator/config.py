@@ -1,0 +1,58 @@
+"""Runner settings, read from `CIQ_*` environment variables (see torch.env.example)."""
+
+import dataclasses
+import os
+import pathlib
+from typing import Mapping
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    queue_bucket: str
+    models_bucket: str
+    model_id: str
+    root: pathlib.Path
+    code_dir: pathlib.Path
+    image: str
+    account: str
+    gpu_constraint: str = "l40s|a100|h100|h200"
+    max_active: int = 2
+    max_attempts: int = 3
+    lease_ttl_s: int = 1800
+
+    @property
+    def slurm_dir(self) -> pathlib.Path:
+        """Directory holding the sbatch scripts."""
+        return self.code_dir / "usl_pipeline" / "3_prediction" / "slurm"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] = os.environ) -> "Config":
+        """Reads the settings.
+
+        Raises:
+            ConfigError: A required variable is missing.
+        """
+
+        def need(name: str) -> str:
+            value = env.get(name)
+            if not value:
+                raise ConfigError(f"{name} is not set")
+            return value
+
+        return cls(
+            queue_bucket=need("CIQ_QUEUE_BUCKET"),
+            models_bucket=env.get("CIQ_MODELS_BUCKET", "test-climateiq-flood-models"),
+            model_id=need("CIQ_MODEL_ID"),
+            root=pathlib.Path(need("CIQ_ROOT")),
+            code_dir=pathlib.Path(need("CIQ_CODE_DIR")),
+            image=need("CIQ_IMAGE"),
+            account=need("CIQ_ACCOUNT"),
+            gpu_constraint=env.get("CIQ_GPU_CONSTRAINT", cls.gpu_constraint),
+            max_active=int(env.get("CIQ_MAX_ACTIVE", cls.max_active)),
+            max_attempts=int(env.get("CIQ_MAX_ATTEMPTS", cls.max_attempts)),
+            lease_ttl_s=int(env.get("CIQ_LEASE_TTL_S", cls.lease_ttl_s)),
+        )

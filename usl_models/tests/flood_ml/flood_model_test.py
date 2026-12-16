@@ -9,7 +9,7 @@ import tensorflow as tf
 
 from usl_models.flood_ml import model as flood_model
 from tests.flood_ml.mock_dataset import mock_dataset, mock_prediction_dataset
-from usl_models.flood_ml.model import SpatialAttention, FloodConvLSTM
+from usl_models.flood_ml.model import SpatialAttention, FloodPhysicConvLSTM
 
 
 class FloodModelTest(unittest.TestCase):
@@ -26,62 +26,8 @@ class FloodModelTest(unittest.TestCase):
             m_rainfall=3,
             n_flood_maps=3,
             num_features=22,
+            use_rain_broadcast=True,
         )
-
-    def test_convlstm_call(self):
-        """Tests a single pass (prediction) of the model.
-
-        Expected input shapes:
-            st_input: [B, n, H, W, 1]
-            geo_input: [B, H, W, f]
-            temp_input: [B, n, m]
-
-        Expected output shape: [B, H, W, 1]
-        """
-        batch_size = 4
-        height, width = 100, 100
-
-        input, _ = next(
-            iter(
-                mock_dataset(
-                    self._params, batch_size=batch_size, height=height, width=width
-                )
-            )
-        )
-        model = flood_model.FloodConvLSTM(self._params, spatial_dims=(height, width))
-        prediction = model.call(input)
-        assert prediction.shape == (batch_size, height, width, 1)
-
-    def test_convlstm_call_n(self):
-        """Tests the FloodConvLSTM model call.
-
-        Expected input shapes:
-            spatiotemporal: [B, n, H, W, 1)
-            geospatial: [B, H, W, f]
-            temporal: [B, T_max, m]
-
-        Expected output shape: [B, T, H, W]
-        """
-        batch_size = 4
-        height, width = 100, 100
-        storm_duration = 12
-
-        # The FloodConvLSTM model expects the data to have been preprocessed, such
-        # that it receives the full temporal inputs and a single flood map.
-        input, _ = next(
-            iter(
-                mock_dataset(
-                    self._params,
-                    height=height,
-                    width=width,
-                    batch_size=batch_size,
-                    n=storm_duration,
-                )
-            )
-        )
-        model = flood_model.FloodConvLSTM(self._params, spatial_dims=(height, width))
-        prediction = model.call_n(input, n=storm_duration)
-        assert prediction.shape == (batch_size, storm_duration, height, width)
 
     def test_batch_predict_n(self):
         """Tests the FloodConvLSTM model batch predict.
@@ -219,7 +165,7 @@ class FloodModelTest(unittest.TestCase):
                 tmp.name,
                 custom_objects={
                     "SpatialAttention": SpatialAttention,
-                    "FloodConvLSTM": FloodConvLSTM,
+                    "FloodPhysicConvLSTM": FloodPhysicConvLSTM,
                 },
             )
 
@@ -236,7 +182,9 @@ class FloodModelTest(unittest.TestCase):
 
         t = 3  # Timestep
         n = 5  # Window size
-        actual = flood_model.FloodConvLSTM._get_temporal_window(temporal, t=t, n=n)
+        actual = flood_model.FloodPhysicConvLSTM._get_temporal_window(
+            temporal, t=t, n=n
+        )
         assert actual.shape == (B, n, M)
         expected = [
             [

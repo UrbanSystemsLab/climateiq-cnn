@@ -20,6 +20,10 @@ setup(
         "google-cloud-batch==0.17.35",
         "seaborn==0.13.2",
         "keras-tuner[bayesian]==1.4.7",
+        # flood_ml.geo_features
+        "scipy==1.13.1",
+        "rasterio==1.3.11",
+        "whitebox==2.3.6",
     ],
     extras_require={
         "dev": [

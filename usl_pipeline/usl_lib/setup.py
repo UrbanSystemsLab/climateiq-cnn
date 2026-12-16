@@ -8,6 +8,7 @@ setup(
     install_requires=[
         "geopandas",
         "google-cloud-firestore",
+        "google-cloud-storage",
         "rasterio",
         "shapely",
     ],

@@ -1,0 +1,20 @@
+# Builds the stage 3 job image. Run from the repository root:
+#   gcloud builds submit --config=usl_pipeline/3_prediction/cloudbuild.yaml .
+# Torch pulls it with `apptainer pull`; see README.md.
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      [
+        "build",
+        "--tag=us-central1-docker.pkg.dev/${_PROJECT}/usl-pipeline/prediction:${_TAG}",
+        "--file=./usl_pipeline/3_prediction/Dockerfile",
+        ".",
+      ]
+options:
+  logging: CLOUD_LOGGING_ONLY
+timeout: 3600s
+substitutions:
+  _PROJECT: climateiq-test
+  _TAG: dev
+images:
+  - "us-central1-docker.pkg.dev/${_PROJECT}/usl-pipeline/prediction:${_TAG}"

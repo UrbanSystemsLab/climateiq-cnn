@@ -1,0 +1,2 @@
+# The poller's venv on a Torch login node (Python >= 3.10).
+google-cloud-storage==2.16.0

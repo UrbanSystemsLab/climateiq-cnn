@@ -6,6 +6,7 @@ import json
 import logging
 import os
 
+from google.api_core import exceptions
 from google.auth.transport import requests as auth_requests
 from google.cloud import storage
 import flask
@@ -139,12 +140,37 @@ def process_h3_pipeline_on_tiff_upload(
         logging.info("%s: CSV cache already exists — skipping", city_name)
         return
 
+    last = src_bucket_obj.get_blob(
+        f"flood_predictions/{city_folder}/{config_prefix}%2F"
+        f"Rainfall_Data_{EXPECTED_SCENARIO_COUNT}.txt/{expected_mosaic}"
+    )
+    if last is None:
+        return
+    marker = pipeline_bucket_obj.blob(
+        f"h3_triggers/{src_bucket_name}/{city_folder}/{last.generation}"
+    )
+    try:
+        marker.upload_from_string(
+            json.dumps({"event": cloud_event["id"], "object": file_name}),
+            if_generation_match=0,
+        )
+    except exceptions.PreconditionFailed:
+        logging.info("%s: pipeline job already started for these mosaics", city_name)
+        return
+
     logging.info(
         "%s: All %d scenarios ready — starting the pipeline job",
         city_name,
         EXPECTED_SCENARIO_COUNT,
     )
-    _start_city_job(pipeline_bucket, src_bucket_name, city_folder)
+    try:
+        _start_city_job(pipeline_bucket, src_bucket_name, city_folder)
+    except Exception:
+        try:
+            marker.delete(if_generation_match=marker.generation)
+        except (exceptions.NotFound, exceptions.PreconditionFailed):
+            pass
+        raise
 
 
 _TILE_PUBLISH_ACTIONS = ("plan", "convert", "upload", "publish")

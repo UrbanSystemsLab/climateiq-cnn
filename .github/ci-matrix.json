@@ -28,6 +28,16 @@
     "install": "uv pip install -r requirements-dev.txt && cd usl_pipeline/2_preprocessing && uv pip install -r requirements.txt && uv pip install --no-deps -e ../usl_lib"
   },
   {
+    "service": "prediction",
+    "path": "usl_pipeline/3_prediction",
+    "mypy_path": "usl_pipeline/usl_lib:usl_models",
+    "gdal": false,
+    "emulator": false,
+    "pytest": true,
+    "deps": "requirements-dev.txt\nusl_pipeline/3_prediction/requirements.txt\nusl_pipeline/usl_lib/setup.py\nusl_models/setup.py",
+    "install": "uv pip install -r requirements-dev.txt && cd usl_pipeline/3_prediction && uv pip install -r requirements.txt && uv pip install --no-deps -e ../usl_lib -e ../../usl_models"
+  },
+  {
     "service": "postprocessing",
     "path": "usl_pipeline/4_postprocessing",
     "mypy_path": "usl_pipeline/usl_lib",

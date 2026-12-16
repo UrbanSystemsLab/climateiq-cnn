@@ -67,6 +67,11 @@ jobs:
               - 'usl_pipeline/2_preprocessing/**'
               - 'scripts/stage_preprocessing.sh'
               - '.github/deploy/functions.json'
+            prediction:
+              - 'usl_pipeline/usl_lib/**'
+              - 'usl_pipeline/3_prediction/**'
+              - 'usl_models/usl_models/flood_ml/geo_features.py'
+              - 'usl_models/setup.py'
             postprocessing:
               - 'usl_pipeline/usl_lib/**'
               - 'usl_pipeline/4_postprocessing/**'
