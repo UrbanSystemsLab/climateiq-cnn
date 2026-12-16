@@ -27,6 +27,21 @@ Takes a city from raw geodata to flood predictions on the ClimateIQ dashboard. F
 5. With `--export-to-citycat`, it also writes `climateiq-flood-simulation-input` and `climateiq-flood-simulation-input-chunked`. No function reacts to these; they feed CityCAT simulation runs.
 6. With `--wait`, it polls until the study area reaches `rescaling-done`.
 
+For example, to add `USA_MO_KansasCity` to climateiq-test with the Cloud Run job:
+
+```sh
+gcloud run jobs execute add-area --project=climateiq-test --region=us-central1 --wait \
+  --args="--country=United States,--city=Kansas City,--state=MO,--verbose"
+```
+
+Or locally, from the repo root:
+
+```sh
+python usl_pipeline/1_add_area/main.py --country "United States" --city "Kansas City" --state MO --verbose
+```
+
+Add `--dry-run` (inside `--args` for the job) to check the area name and target buckets first. See `1_add_area/README.md` for setup.
+
 ## Stage 2: Preprocessing
 
 Each function runs on an upload to the bucket shown, unless marked otherwise.
@@ -63,7 +78,7 @@ Stage 2 queues an area once its chunks are rescaled and its 9 rainfall configs a
 | `h3-pipeline` | `process_h3_pipeline` | HTTP, `{city_folder, predictions_bucket}` |
 | `h3-tile-publish` | `publish_tiles` | HTTP, called by the `h3-tile-publish` workflow |
 
-1. `h3-pipeline-tiff-trigger` waits until mosaics exist for all 9 scenarios. It skips the city if `h3_csv_cache/<city>_max.csv` already exists in the pipeline bucket.
+1. `h3-pipeline-tiff-trigger` waits until mosaics exist for all 9 scenarios. It skips the city if `h3_csv_cache/<city>_max.csv` in the pipeline bucket is newer than the mosaics.
 2. The pipeline reads the mosaics, plus `admin_boundaries/` from `climateiq-h3-pipeline-1770319032`.
 3. It writes working files and merged results to that same bucket: `h3_csv_cache/`, `intermediates/`, `water_polygons/`, `output/`.
 4. It publishes to `climateiq-h3-tiles`: `<area>/h3_<area>.geojson`, `<area>/h3_sampled.csv` and `USA_Combined/admin.geojson`.

@@ -47,29 +47,28 @@ Set `CIQ_MODEL_ID` in `torch.env` to switch models. A request uses the model tha
 
 ## Torch setup
 
-1. Clone the repo to `$CIQ_CODE_DIR`, then create the poller venv: `python3 -m venv $CIQ_VENV && $CIQ_VENV/bin/pip install -r usl_pipeline/3_prediction/requirements-host.txt`. The venv needs Python 3.10 or newer.
-2. Copy `torch.env.example` to `~/climateiq/torch.env`, fill it in, and put the `hpc-prediction-runner` key at `$GOOGLE_APPLICATION_CREDENTIALS`.
-3. Pull the image:
-   ```
-   . ~/climateiq/torch.env
-   APPTAINER_DOCKER_USERNAME=_json_key APPTAINER_DOCKER_PASSWORD="$(cat $GOOGLE_APPLICATION_CREDENTIALS)" \
-     apptainer pull $CIQ_IMAGE docker://us-central1-docker.pkg.dev/climateiq-test/usl-pipeline/prediction:dev
-   ```
-4. Ask the HPC team to install `crontab.example` on one login node.
+1. Get a service account key with these roles:
+   - `roles/storage.objectUser` on `test-climateiq-prediction-jobs` and `test-climateiq-predictions`
+   - `roles/storage.objectViewer` on `test-climateiq-flood-models` and `test-climateiq-study-area-feature-chunks`
+   - `roles/artifactregistry.reader` on the `usl-pipeline` image repository
+2. On Torch, put these in `~/climateiq`:
+   - the key, as `hpc-prediction-runner.json` with mode 600
+   - `torch.env.example`, as `torch.env`, filled in
+   - `cron/stage3-cron.sh`, as `bin/stage3-cron.sh`
+3. Run `bash ~/climateiq/bin/stage3-cron.sh` and read `~/climateiq/cron.log`. This does exactly what cron does. The first pass submits a job that pulls the image, and requests wait for it.
+4. Ask the HPC team to install the crontab line at the top of `cron/stage3-cron.sh` on one login node.
 
-**Until the cron job exists**, run a pass by hand on a login node:
+A pass claims queued requests, up to 2 active (based off SLURM limits), and submits each one's whole chain. Publish ends a request by itself. Run passes from the account that submitted the jobs. `touch ~/climateiq/PAUSE` stops new passes.
 
-```
-. ~/climateiq/torch.env && cd "$CIQ_ROOT" && "$CIQ_VENV/bin/python" -m prediction poll
-```
+**Other commands:** `stage3-cron.sh ARGS...` runs `python -m prediction ARGS...`, for example `stage3-cron.sh status`.
 
-A pass claims queued requests, up to 2 active (based off SLURM limits), and submits each one's whole chain. Publish ends a request by itself. Run another pass to start requests still queued, or after a job fails, to resubmit it or mark the request failed. Run passes from the account that submitted the jobs.
+**Dry run:** `stage3-cron.sh dry-run /path/to/manifest.json` submits a manifest's chain without the queue. The mosaics stay in `$CIQ_ROOT/dry-runs/<area>/<UTC time>/mosaic/`, and nothing is uploaded.
 
-**Dry run:** `"$CIQ_VENV/bin/python" -m prediction dry-run manifest.json` submits a manifest's chain without the queue. The mosaics stay in `$CIQ_ROOT/dry-runs/<area>/<UTC time>/mosaic/`, and nothing is uploaded.
+**Code updates:** each pass downloads the newest commit of `CIQ_REF`, which defaults to `main`. If that commit fails, the last commit that worked runs instead. Jobs keep the code they were submitted with.
 
-**Code updates:** jobs run the checkout in `$CIQ_CODE_DIR`. Pull only when `status` shows nothing active.
+**Image updates:** the image holds only dependencies (TensorFlow 2.22.0, rasterio, scipy, WhiteboxTools). Rebuild it with `gcloud builds submit --config=usl_pipeline/3_prediction/cloudbuild.yaml .`, then put its digest in `IMAGE_URI` in `config.py`.
 
-**Image updates:** the image holds only dependencies (TensorFlow 2.22.0, rasterio, scipy, WhiteboxTools). Rebuild it with `gcloud builds submit --config=usl_pipeline/3_prediction/cloudbuild.yaml .`, then pull it again.
+**Monitoring:** the `Stage 3 health` workflow fails if the poller has stopped, the image is missing, or a request failed in the last day.
 
 **GPUs:** jobs run on L40S, A100, H100 and H200 by default (`CIQ_GPU_CONSTRAINT`). Output bits differ slightly between GPU types.
 
@@ -85,9 +84,7 @@ flood_predictions/<area>_Predictions/<area>%2FRainfall_Data_<N>.txt/<area>_Predi
 - Each mosaic carries the metadata `ciq-request` and `ciq-model`.
 - Test requests publish to `test-climateiq-predictions`, and prod requests to `climateiq-predictions`.
 
-**Re-predicting:**
-1. Delete `h3_csv_cache/<city>_max.csv` from `climateiq-h3-pipeline-1770319032`, or stage 4 skips the city.
-2. Queue the area with `--replace`. Without it, a request for an area that already has mosaics fails.
+**Re-predicting:** register the area again, or queue it with `--replace`. Without `--replace`, a manual request for an area that already has mosaics fails.
 
 ## Local runs and tests
 

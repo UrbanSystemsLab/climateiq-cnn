@@ -264,6 +264,7 @@ def maybe_enqueue(
             request_id=rid,
             created_by=created_by,
             queue_bucket=queue_bucket,
+            replace=True,
             registered_after=study_area.registered_at,
         )
     except NotReady as e:
@@ -283,8 +284,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--replace",
         action="store_true",
-        help="Replace existing mosaics. Delete the city's h3_csv_cache entry first, "
-        "or stage 4 skips the city.",
+        help="Replace existing mosaics.",
     )
     parser.add_argument(
         "--config-group",

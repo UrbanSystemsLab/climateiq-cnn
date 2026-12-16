@@ -1,4 +1,5 @@
 import datetime
+import time
 from unittest import mock
 
 from google.api_core import exceptions
@@ -26,6 +27,7 @@ class _Blob:
         self._bucket = bucket
         self.name = name
         self.generation = bucket.objects.get(name)
+        self.time_created = bucket.created.get(name)
 
     def exists(self):
         return self.name in self._bucket.objects
@@ -35,6 +37,7 @@ class _Blob:
             raise exceptions.PreconditionFailed(self.name)
         self._bucket.counter += 1
         self._bucket.objects[self.name] = self.generation = self._bucket.counter
+        self._bucket.created[self.name] = time.monotonic_ns()
 
     def delete(self, if_generation_match=None):
         if not self.exists():
@@ -45,6 +48,7 @@ class _Blob:
 class _Bucket:
     def __init__(self):
         self.objects: dict[str, int] = {}
+        self.created: dict[str, int] = {}
         self.counter = 0
 
     def blob(self, name):
@@ -121,11 +125,12 @@ def test_waits_for_all_nine(gcs, start):
 
 
 def test_cache_blocks_start(gcs, start):
+    for i in range(1, 10):
+        gcs.bucket(SRC).blob(_mosaic(i)).upload_from_string(b"tif")
     gcs.bucket(PIPELINE).blob(
         "h3_csv_cache/USA_CA_Watsonville_max.csv"
     ).upload_from_string(b"")
-    for i in range(1, 10):
-        _upload(gcs, i)
+    _event(9)
     start.assert_not_called()
 
 
