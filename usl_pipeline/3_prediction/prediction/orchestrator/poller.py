@@ -8,6 +8,7 @@ import datetime
 import getpass
 import logging
 import os
+import pathlib
 import socket
 import subprocess
 
@@ -19,6 +20,7 @@ from prediction.orchestrator import slurm
 from prediction.orchestrator import store as store_lib
 
 DEPENDENCY_NEVER_SATISFIED = "DependencyNeverSatisfied"
+IMAGE_JOB = "ciq-image"
 
 
 def _git_sha(code_dir) -> str:
@@ -44,6 +46,25 @@ def _jobs_of(cfg: config_lib.Config, ref: queue.RequestRef, jobs) -> list[slurm.
 
 def _cancel(jobs: list[slurm.Job]) -> None:
     slurm.cancel(sorted({j.job_id.split("_")[0] for j in jobs}))
+
+
+def _image_ready(
+    cfg: config_lib.Config, jobs: list[slurm.Job], log: logging.Logger
+) -> bool:
+    """Whether the job image exists. If not, submits a job that pulls it."""
+    if pathlib.Path(cfg.image).exists():
+        return True
+    if not any(j.name == IMAGE_JOB for j in jobs):
+        cfg.root.mkdir(parents=True, exist_ok=True)
+        job_id = slurm.submit(
+            cfg.slurm_dir / "image.sbatch",
+            [config_lib.IMAGE_URI, cfg.image],
+            name=IMAGE_JOB,
+            account=cfg.account,
+            output=str(cfg.root / "%x-%j.out"),
+        )
+        log.warning("%s is missing; job %s pulls it", cfg.image, job_id)
+    return False
 
 
 def _stop_ended(
@@ -180,7 +201,7 @@ def _start(
     if taken and not m.replace:
         reason = (
             f"Mosaics {taken} already exist in gs://{m.output_bucket}. To predict "
-            "again, delete the city's h3_csv_cache entry and enqueue with --replace."
+            "again, enqueue with --replace."
         )
         queue.finalize(
             store, cfg.queue_bucket, ref, queue.FAILED, by="poller", reason=reason
@@ -237,7 +258,8 @@ def _follow_up(
         return
 
     plan = run.missing_work()
-    attempts = len(run.load_state()["attempts"])
+    # An attempt without jobs means sbatch failed, not the run.
+    attempts = sum(1 for a in run.load_state()["attempts"] if a["jobs"])
     if attempts >= cfg.max_attempts:
         reason = (
             f"Gave up after {attempts} submissions; prep done: {not plan.prep}, "
@@ -267,11 +289,12 @@ def run_once(
     lease = queue.Lease.acquire(store, cfg.queue_bucket, _owner(), cfg.lease_ttl_s, now)
     if lease is None:
         log.info("Another poller pass holds the lease")
-        return 0
+        return 1
     try:
         try:
             jobs = slurm.live_jobs()
             requests = queue.list_requests(store, cfg.queue_bucket)
+            image_ready = _image_ready(cfg, jobs, log)
         except Exception as e:
             log.error("Can't read Slurm or the queue, changing nothing: %s", e)
             return 1
@@ -306,13 +329,14 @@ def run_once(
                 if top.final:
                     _stop_ended(cfg, store, top.ref, jobs)
                 elif top.queued:
-                    if active >= cfg.max_active:
+                    if active >= cfg.max_active or not image_ready:
                         summary["queued"].append(str(top.ref))
                     elif _start(cfg, store, top.ref, log):
                         active += 1
                         summary["active"].append(str(top.ref))
                 else:
-                    _follow_up(cfg, store, top.ref, jobs, log)
+                    if image_ready:
+                        _follow_up(cfg, store, top.ref, jobs, log)
                     summary["active"].append(str(top.ref))
             except Exception as e:
                 log.exception("%s: %s", top.ref, e)
@@ -326,6 +350,7 @@ def run_once(
                     "at": queue.now_utc().isoformat(),
                     "by": _owner(),
                     "poller_sha": _git_sha(cfg.code_dir),
+                    "image_ready": image_ready,
                     **summary,
                 }
             ),

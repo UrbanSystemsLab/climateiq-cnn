@@ -135,17 +135,17 @@ def process_h3_pipeline_on_tiff_upload(
         return
 
     pipeline_bucket_obj = client.bucket(pipeline_bucket)
-    cache_blob = f"h3_csv_cache/{city_name}_max.csv"
-    if pipeline_bucket_obj.blob(cache_blob).exists():
-        logging.info("%s: CSV cache already exists — skipping", city_name)
-        return
-
     last = src_bucket_obj.get_blob(
         f"flood_predictions/{city_folder}/{config_prefix}%2F"
         f"Rainfall_Data_{EXPECTED_SCENARIO_COUNT}.txt/{expected_mosaic}"
     )
     if last is None:
         return
+    cache = pipeline_bucket_obj.get_blob(f"h3_csv_cache/{city_name}_max.csv")
+    if cache is not None and cache.time_created >= last.time_created:
+        logging.info("%s: CSV cache is newer than the mosaics — skipping", city_name)
+        return
+
     marker = pipeline_bucket_obj.blob(
         f"h3_triggers/{src_bucket_name}/{city_folder}/{last.generation}"
     )
@@ -164,6 +164,8 @@ def process_h3_pipeline_on_tiff_upload(
         EXPECTED_SCENARIO_COUNT,
     )
     try:
+        if cache is not None:
+            cache.delete()
         _start_city_job(pipeline_bucket, src_bucket_name, city_folder)
     except Exception:
         try:

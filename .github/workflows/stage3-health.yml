@@ -1,0 +1,37 @@
+# Fails if the stage 3 poller on Torch has stopped or a prediction request failed.
+name: Stage 3 health
+
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    name: Stage 3 health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: test
+    env:
+      BUCKET: gs://test-climateiq-prediction-jobs
+    steps:
+      - uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+      - name: Last pass
+        run: |
+          set -euo pipefail
+          gcloud storage cat "$BUCKET/heartbeat.json" |
+            jq -e '{at, image_ready, errors: (.errors | length)}, ((now - (.at[:19] + "Z" | fromdate)) < 3600
+              and .image_ready and .errors == [])'
+      - name: Requests that failed in the last day
+        if: always()
+        run: |
+          set -euo pipefail
+          gcloud storage cat "$BUCKET/requests/*/*/final.json" |
+            jq -es 'map(select(.state == "failed" and (now - (.at[:19] + "Z" | fromdate)) < 86400)
+              | {at}) | ., length == 0'

@@ -5,6 +5,11 @@ import os
 import pathlib
 from typing import Mapping
 
+IMAGE_URI = (
+    "us-central1-docker.pkg.dev/climateiq-test/usl-pipeline/prediction"
+    "@sha256:4c6d4ed37c28ce47f58e26d5df4a7e9523f219e08d40c221f1c213be687818a2"
+)
+
 
 class ConfigError(ValueError):
     pass
@@ -43,13 +48,15 @@ class Config:
                 raise ConfigError(f"{name} is not set")
             return value
 
+        root = pathlib.Path(need("CIQ_ROOT"))
+        digest = IMAGE_URI.rsplit(":", 1)[1]
         return cls(
             queue_bucket=need("CIQ_QUEUE_BUCKET"),
             models_bucket=env.get("CIQ_MODELS_BUCKET", "test-climateiq-flood-models"),
             model_id=need("CIQ_MODEL_ID"),
-            root=pathlib.Path(need("CIQ_ROOT")),
+            root=root,
             code_dir=pathlib.Path(need("CIQ_CODE_DIR")),
-            image=need("CIQ_IMAGE"),
+            image=str(root / "images" / f"prediction-{digest[:16]}.sif"),
             account=need("CIQ_ACCOUNT"),
             gpu_constraint=env.get("CIQ_GPU_CONSTRAINT", cls.gpu_constraint),
             max_active=int(env.get("CIQ_MAX_ACTIVE", cls.max_active)),
