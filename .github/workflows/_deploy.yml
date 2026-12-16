@@ -78,7 +78,9 @@ jobs:
             | $g.functions | to_entries[]
             | {group: $group, name: .key, entry_point: .value.entry_point,
                runtime: $g.runtime, stage: $g.stage,
-               memory: (.value.memory // null), timeout: (.value.timeout // null)}
+               memory: (.value.memory // null), timeout: (.value.timeout // null),
+               ingress: (.value.ingress // "internal-only"),
+               service_account: (.value.service_account // null)}
           ' | jq -sc '.')
 
           case "$FUNCTIONS" in
@@ -159,12 +161,16 @@ jobs:
           EXPECTED_BUCKET_PREFIX: ${{ needs.plan.outputs.bucket_prefix }}
           MEMORY: ${{ matrix.memory }}
           TIMEOUT: ${{ matrix.timeout }}
+          INGRESS: ${{ matrix.ingress }}
+          SERVICE_ACCOUNT: ${{ matrix.service_account }}
         run: |
           set -euo pipefail
           common=(--gen2 --region "$REGION" --project "$PROJECT")
           summary='{state, updateTime, entryPoint: .buildConfig.entryPoint,
                     revision: .serviceConfig.revision,
                     serviceAccount: .serviceConfig.serviceAccountEmail,
+                    triggerServiceAccount: .eventTrigger.serviceAccountEmail,
+                    ingress: .serviceConfig.ingressSettings,
                     memory: .serviceConfig.availableMemory,
                     timeoutSeconds: .serviceConfig.timeoutSeconds,
                     env: .serviceConfig.environmentVariables}'
@@ -199,9 +205,25 @@ jobs:
           echo "before:"; jq "$summary" <<<"$before"
 
           # Code flags + resource config from the manifest.
-          infra=()
+          infra=(--ingress-settings "$INGRESS")
           [ -n "$MEMORY" ] && [ "$MEMORY" != "null" ] && infra+=(--memory "$MEMORY")
           [ -n "$TIMEOUT" ] && [ "$TIMEOUT" != "null" ] && infra+=(--timeout "${TIMEOUT}s")
+          if [ -n "$SERVICE_ACCOUNT" ] && [ "$SERVICE_ACCOUNT" != "null" ]; then
+            sa="$SERVICE_ACCOUNT@$PROJECT.iam.gserviceaccount.com"
+            infra+=(--service-account "$sa")
+            # gcloud only changes a trigger's service account when the trigger is
+            # passed again, so repeat the live one.
+            trigger_bucket=$(jq -r '.eventTrigger.eventFilters[]?
+              | select(.attribute == "bucket") | .value' <<<"$before")
+            if [ -n "$trigger_bucket" ]; then
+              infra+=(--trigger-bucket "$trigger_bucket"
+                --trigger-location "$(jq -r '.eventTrigger.triggerRegion' <<<"$before")"
+                --trigger-service-account "$sa")
+              if [ "$(jq -r '.eventTrigger.retryPolicy' <<<"$before")" = RETRY_POLICY_RETRY ]; then
+                infra+=(--retry)
+              fi
+            fi
+          fi
           # Up to 3 attempts, for transient errors such as BulkCheckOrgPolicy timeouts.
           for attempt in 1 2 3; do
             if gcloud functions deploy "$NAME" "${common[@]}" \

@@ -226,14 +226,14 @@ def add_h3_parents_from_admin10(
 
 
 def load_geojson(path: str) -> gpd.GeoDataFrame:
-    gdf = gpd.read_file(path)
+    gdf = gpd.read_file(path, engine="fiona")
     return ensure_wgs84(gdf)
 
 
 def write_geojson(gdf: gpd.GeoDataFrame, path: str) -> None:
     # Keep output clean + consistent
     gdf = ensure_wgs84(gdf)
-    gdf.to_file(path, driver="GeoJSON")
+    gdf.to_file(path, driver="GeoJSON", engine="fiona")
 
 
 def add_breadcrumbs(

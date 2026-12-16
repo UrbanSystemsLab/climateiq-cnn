@@ -78,6 +78,13 @@ Stage 2 queues an area once its chunks are rescaled and its 9 rainfall configs a
 | `h3-pipeline` | `process_h3_pipeline` | HTTP, `{city_folder, predictions_bucket}` |
 | `h3-tile-publish` | `publish_tiles` | HTTP, called by the `h3-tile-publish` workflow |
 
+Functions accept internal traffic only, unless `.github/deploy/functions.json` sets `"ingress": "all"`. To run a city by hand, start the job that `h3-pipeline` starts:
+
+```sh
+gcloud run jobs execute h3-pipeline-job --project=climateiq-test --region=us-central1 \
+  --update-env-vars="CITY_FOLDER=<city_folder>,PREDICTIONS_BUCKET=test-climateiq-predictions"
+```
+
 1. `h3-pipeline-tiff-trigger` waits until mosaics exist for all 9 scenarios. It skips the city if `h3_csv_cache/<city>_max.csv` in the pipeline bucket is newer than the mosaics.
 2. The pipeline reads the mosaics, plus `admin_boundaries/` from `climateiq-h3-pipeline-1770319032`.
 3. It writes working files and merged results to that same bucket: `h3_csv_cache/`, `intermediates/`, `water_polygons/`, `output/`.

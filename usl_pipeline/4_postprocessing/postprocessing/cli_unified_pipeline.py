@@ -49,7 +49,7 @@ def build_h3_breadcrumb_index(level_10_path: str):
     if not os.path.exists(level_10_path):
         return None
 
-    gdf = gpd.read_file(level_10_path)
+    gdf = gpd.read_file(level_10_path, engine="fiona")
     if gdf.crs is None:
         gdf = gdf.set_crs("EPSG:4326")
     else:
@@ -263,7 +263,7 @@ def combine_geojson_files(
     gdfs = []
     for fp in file_paths:
         try:
-            gdf = gpd.read_file(fp)
+            gdf = gpd.read_file(fp, engine="fiona")
             if not gdf.empty:
                 gdfs.append(gdf)
         except Exception as e:
@@ -280,7 +280,7 @@ def combine_geojson_files(
     else:
         combined = combined.to_crs("EPSG:4326")
 
-    combined.to_file(output_path, driver="GeoJSON")
+    combined.to_file(output_path, driver="GeoJSON", engine="fiona")
 
     feature_count = len(combined)
     file_size_mb = os.path.getsize(output_path) / (1024 * 1024)

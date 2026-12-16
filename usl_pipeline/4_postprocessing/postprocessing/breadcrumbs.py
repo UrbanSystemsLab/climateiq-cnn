@@ -158,11 +158,11 @@ def _add_breadcrumbs_to_outputs(output_dir, config_dict=None):
 
     gdfs = {}
     if files_exist[6]:
-        gdfs[6] = gpd.read_file(level_6_path)
+        gdfs[6] = gpd.read_file(level_6_path, engine="fiona")
     if files_exist[8]:
-        gdfs[8] = gpd.read_file(level_8_path)
+        gdfs[8] = gpd.read_file(level_8_path, engine="fiona")
     if files_exist[10]:
-        gdfs[10] = gpd.read_file(level_10_path)
+        gdfs[10] = gpd.read_file(level_10_path, engine="fiona")
 
     if 6 in gdfs:
         gdfs[6]["is_city"] = False
@@ -250,11 +250,11 @@ def _add_breadcrumbs_to_outputs(output_dir, config_dict=None):
         _title_case_gdf(gdf)
 
     if 8 in gdfs:
-        gdfs[8].to_file(level_8_path, driver="GeoJSON")
+        gdfs[8].to_file(level_8_path, driver="GeoJSON", engine="fiona")
     if 10 in gdfs:
-        gdfs[10].to_file(level_10_path, driver="GeoJSON")
+        gdfs[10].to_file(level_10_path, driver="GeoJSON", engine="fiona")
     if 6 in gdfs:
-        gdfs[6].to_file(level_6_path, driver="GeoJSON")
+        gdfs[6].to_file(level_6_path, driver="GeoJSON", engine="fiona")
 
     if 6 in gdfs:
         nyc_geoids = {"36061", "36047", "36081", "36005", "36085"}
@@ -303,7 +303,7 @@ def _add_breadcrumbs_to_outputs(output_dir, config_dict=None):
                 [rec], geometry=[merged_geom], crs="EPSG:4326"
             )
             level_4_path = os.path.join(output_dir, "admin_level_4_all_cities.geojson")
-            level_4_gdf.to_file(level_4_path, driver="GeoJSON")
+            level_4_gdf.to_file(level_4_path, driver="GeoJSON", engine="fiona")
             logging.info("Created admin_level_4 (NYC aggregation)")
 
     if 10 in gdfs:
