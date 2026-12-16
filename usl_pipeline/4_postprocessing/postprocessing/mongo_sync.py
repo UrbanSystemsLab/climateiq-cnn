@@ -5,6 +5,8 @@ import os
 
 from google.cloud import storage
 
+from postprocessing.city_config import _stored_names
+
 MONGO_ADMIN_COLLECTION = "admin_level"
 
 
@@ -34,7 +36,7 @@ def _sync_to_mongodb(output_dir, city_name, output_bucket=None, city_output_dir=
 
     Reads the combined h3_{city_folder}.geojson → h3 collection
     Reads all admin-level files (4/6/8/10) → admin_level collection
-    Upserts by (city, admin_level, boundary_id/cell_code).
+    Replaces the city's documents, including any under its older short name.
     """
     import json as _json
     import glob as _glob
@@ -64,6 +66,8 @@ def _sync_to_mongodb(output_dir, city_name, output_bucket=None, city_output_dir=
         logging.error("MongoDB connection failed: %s", e)
         return
 
+    stored = {"properties.city": {"$in": _stored_names(city_name)}}
+
     h3_files = sorted(
         f
         for f in os.listdir(output_dir)
@@ -86,9 +90,7 @@ def _sync_to_mongodb(output_dir, city_name, output_bucket=None, city_output_dir=
                 logging.info("H3 file %s missing locally — will stream from GCS", bname)
 
     if h3_files or gcs_only_blobs:
-        removed = _mongo_batched_delete(
-            db[MONGO_H3_COLLECTION], {"properties.city": city_name}
-        )
+        removed = _mongo_batched_delete(db[MONGO_H3_COLLECTION], stored)
         logging.info(
             "MongoDB %s: removed %d old %s docs",
             db[MONGO_H3_COLLECTION].name,
@@ -146,15 +148,33 @@ def _sync_to_mongodb(output_dir, city_name, output_bucket=None, city_output_dir=
             }
             for f in admin_features
         ]
-        _mongo_batched_delete(
-            db[MONGO_ADMIN_COLLECTION], {"properties.city": city_name}
-        )
+        _keep_heat_values(db[MONGO_ADMIN_COLLECTION], stored, docs)
+        _mongo_batched_delete(db[MONGO_ADMIN_COLLECTION], stored)
         _mongo_batch_insert(db[MONGO_ADMIN_COLLECTION], docs, city_name)
 
     try:
         client.close()
     except Exception:
         pass
+
+
+def _keep_heat_values(collection, stored, docs):
+    """Copies heat_* values from the documents docs will replace.
+
+    Runs only produce flood depths, so replacing a boundary would lose its heat.
+    """
+    heat = {}
+    for old in collection.find(stored, {"properties": 1}):
+        props = old.get("properties", {})
+        values = {
+            k: v for k, v in props.items() if k.startswith("heat_") and v is not None
+        }
+        if values:
+            heat[props.get("admin_level"), props.get("boundary_id")] = values
+    for doc in docs:
+        props = doc["properties"]
+        kept = heat.get((props.get("admin_level"), props.get("boundary_id")), {})
+        doc["properties"] = {**kept, **props}
 
 
 def _mongo_batched_delete(collection, filter_dict, batch_size=50000):

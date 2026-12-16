@@ -4,6 +4,8 @@ import logging
 import os
 import re
 
+from usl_lib.shared import area_names
+
 from postprocessing.gcs_io import _download_directory_from_gcs
 
 # These are constant across all cities — no config file needed.
@@ -38,6 +40,28 @@ FILTER_THRESHOLD = 0.001
 
 EXPECTED_SCENARIO_COUNT = 9
 
+# Names used for these cities before areas were named <ISO3>_<STATE>_<City>.
+# A run under the area name replaces the results stored under them.
+LEGACY_CITY_NAMES = {
+    "USA_AZ_Phoenix": ("Phoenix", "PHX"),
+    "USA_CA_LosAngeles": ("Los Angeles", "LosAngeles"),
+    "USA_CA_SanDiego": ("San Diego", "SanDiego"),
+    "USA_FL_Miami": ("Miami",),
+    "USA_GA_Atlanta": ("Atlanta",),
+    "USA_IL_Chicago": ("Chicago",),
+    "USA_LA_NewOrleans": ("New Orleans", "NewOrleans"),
+    "USA_NY_NewYork": ("NYC",),
+    "USA_NY_NewYorkCity": ("NYC",),
+    "USA_PA_Philadelphia": ("Philadelphia",),
+    "USA_PA_Pittsburgh": ("Pittsburgh",),
+    "USA_TX_SanAntonio": ("San Antonio", "SanAntonio"),
+}
+
+
+def _stored_names(city_name):
+    """Returns every name city_name's results may be stored under."""
+    return [city_name, *LEGACY_CITY_NAMES.get(city_name, ())]
+
 
 def _parse_city_folder(city_folder):
     """Derive city name and config prefix from folder name.
@@ -71,8 +95,25 @@ def _build_city_config(city_name, city_folder, predictions_bucket):
     }
 
 
+def _pick_place(places, city_name, bbox_geom):
+    """Returns the place city_name refers to, out of those touching bbox_geom.
+
+    That is the place with the same name, or if there is none (a custom area, or
+    an abbreviation such as NYC), the place covering most of bbox_geom.
+    """
+    if area_names.is_canonical_area_name(city_name):
+        city_name = city_name.removesuffix(area_names.CUSTOM_SUFFIX).split("_")[2]
+    wanted = area_names.pascal_case_city(city_name).casefold()
+    named = places["NAME"].map(
+        lambda name: area_names.pascal_case_city(name).casefold() == wanted
+    )
+    candidates = places[named] if named.any() else places
+    overlaps = [geom.intersection(bbox_geom).area for geom in candidates.geometry]
+    return candidates.iloc[overlaps.index(max(overlaps))]
+
+
 def _derive_admin_fields(city_config, tiff_bbox, admin_boundaries):
-    """Derive state_fips, county_geoids, and place_name from the TIF bbox.
+    """Derive state_fips, county_geoids, and place fields from the TIF bbox.
 
     Uses spatial intersection against the Census parquet files so no
     per-city config is needed.
@@ -106,15 +147,15 @@ def _derive_admin_fields(city_config, tiff_bbox, admin_boundaries):
         places = places.to_crs("EPSG:4326")
         hits = places[places.intersects(bbox_geom)]
         if not hits.empty:
-            areas = hits.geometry.area
-            largest = hits.loc[areas.idxmax()]
-            city_config["place_name"] = largest["NAME"]
-            if "STATEFP" in largest.index:
-                city_config["state_fips"] = largest["STATEFP"]
+            place = _pick_place(hits, city_config["name"], bbox_geom)
+            city_config["place_name"] = place["NAME"]
+            city_config["place_geoid"] = place["GEOID"]
+            if "STATEFP" in place.index:
+                city_config["state_fips"] = place["STATEFP"]
                 logging.info(
                     "Derived state_fips=%s from place %s",
-                    largest["STATEFP"],
-                    largest["NAME"],
+                    place["STATEFP"],
+                    place["NAME"],
                 )
             logging.info("Derived place_name=%s", city_config["place_name"])
 

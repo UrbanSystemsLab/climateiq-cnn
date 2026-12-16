@@ -167,16 +167,14 @@ def _add_breadcrumbs_to_outputs(output_dir, config_dict=None):
     if 6 in gdfs:
         gdfs[6]["is_city"] = False
     if 8 in gdfs:
-        place_name = None
+        place_geoid = None
         if config_dict and "cities" in config_dict:
             for c in config_dict["cities"]:
-                pn = c.get("place_name")
-                if pn:
-                    place_name = pn.lower()
+                place_geoid = c.get("place_geoid")
+                if place_geoid:
                     break
-        if place_name and "name" in gdfs[8].columns:
-            names = gdfs[8]["name"].str.lower().str.strip()
-            gdfs[8]["is_city"] = names == place_name.lower().strip()
+        if place_geoid and "GEOID" in gdfs[8].columns:
+            gdfs[8]["is_city"] = gdfs[8]["GEOID"].astype(str) == place_geoid
         else:
             gdfs[8]["is_city"] = True
     if 10 in gdfs:
