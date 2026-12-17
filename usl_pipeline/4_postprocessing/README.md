@@ -39,3 +39,5 @@ To run the checks, from the repository root: `scripts/test-local/postprocessing.
   `gs://climateiq-h3-tiles` and publishes only those whose MD5 differs from the last publish,
   recorded in `tile_sources/<tileset>/publish.json`. It's a dry run unless you clear `dry_run`;
   `force` republishes unchanged content.
+- **Dashboard:** its server reads `releases/current` and `tile_sources/*/publish.json` to list the
+  published areas, so a release or a Mapbox publish needs no dashboard change.

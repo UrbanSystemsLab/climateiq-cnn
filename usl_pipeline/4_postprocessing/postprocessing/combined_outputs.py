@@ -5,6 +5,7 @@ import os
 
 from google.cloud import storage
 
+from postprocessing.city_config import LEGACY_CITY_NAMES, _stored_names
 from postprocessing.gcs_io import _upload_to_gcs
 
 
@@ -202,6 +203,8 @@ def _merge_and_upload_outputs(
                 c = prefix_str.replace(by_city_prefix, "").rstrip("/")
                 if c:
                     city_dirs.add(c)
+            for c in list(city_dirs):
+                city_dirs.difference_update(LEGACY_CITY_NAMES.get(c, ()))
 
             logging.info(
                 "Found %d cities for level %s compose: %s",
@@ -473,7 +476,10 @@ def _publish_national_admin(local_admin_files, output_bucket):
     new_features = _combine_geojson_files(local_admin_files).get("features", [])
 
     new_cities = {
-        f.get("properties", {}).get("city") for f in new_features if f.get("properties")
+        name
+        for f in new_features
+        if f.get("properties")
+        for name in _stored_names(f["properties"].get("city"))
     }
     if new_cities:
         all_features = [

@@ -53,9 +53,16 @@ jobs:
           else
             read -ra names <<<"$SOURCES"
           fi
-          url=$(gcloud functions describe h3-tile-publish --gen2 \
-            --region "$REGION" --project "$PROJECT" --format='value(serviceConfig.uri)')
-          token=$(gcloud auth print-identity-token --audiences="$url")
+
+          run_workflow() {
+            local run
+            run=$(gcloud workflows run h3-tile-publish --location "$REGION" \
+              --project "$PROJECT" --data="$1" --format=json) || return 1
+            result=$(jq -c 'if .state == "SUCCEEDED" then .result | fromjson
+              else {status: .state, reason: (.error.payload // "no details")} end
+              | if type == "object" then . else {status: tostring} end' <<<"$run")
+            [ "$(jq -r .state <<<"$run")" = SUCCEEDED ]
+          }
 
           {
             echo "Dry run: $DRY_RUN, force: $FORCE"
@@ -65,31 +72,31 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
           failed=0
           for name in "${names[@]}"; do
-            body=$(jq -nc --arg b "$BUCKET" --arg n "$name" --argjson f "$FORCE" \
-              '{action: "plan", bucket: $b, name: $n, force: $f}')
-            if ! plan=$(curl -sS --fail-with-body -m 300 -X POST "$url" \
-              -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
-              -d "$body"); then
-              echo "::error title=$name::plan failed: $plan"
+            # "plan" in place of "data" never publishes.
+            plan=$(jq -nc --arg b "$BUCKET" --arg n "$name" --argjson f "$FORCE" \
+              '{plan: {bucket: $b, name: $n}, force: $f}')
+            result=""
+            if ! run_workflow "$plan"; then
+              echo "::error title=$name::plan failed: $result"
               echo "| \`$name\` | plan failed | |" >>"$GITHUB_STEP_SUMMARY"
               failed=1
               continue
             fi
-            status=$(jq -r .status <<<"$plan")
-            detail=$(jq -r '.reason // .tileset' <<<"$plan")
+            status=$(jq -r .status <<<"$result")
+            detail=$(jq -r '.reason // .tileset // ""' <<<"$result")
             release=""
             if [ "$status" = ready ] && [ "$DRY_RUN" != true ]; then
               echo "Publishing $name"
               data=$(jq -nc --arg b "$BUCKET" --arg n "$name" --argjson f "$FORCE" \
                 '{data: {bucket: $b, name: $n}, force: $f}')
-              if run=$(gcloud workflows run h3-tile-publish --location "$REGION" \
-                --project "$PROJECT" --data="$data" --format=json); then
-                release=$(jq -r '[.state, ((.result // "null") | (fromjson? // .)
-                  | if type == "object" then .status else tostring end)] | join(" ")' <<<"$run")
+              result=""
+              if run_workflow "$data"; then
+                release=$(jq -r .status <<<"$result")
               else
+                echo "::error title=$name::release failed: $result"
                 release="workflow failed"
               fi
-              [[ "$release" == "SUCCEEDED published" ]] || failed=1
+              [ "$release" = published ] || failed=1
             fi
             echo "$name: $status ($detail) $release"
             echo "| \`$name\` | $status: $detail | $release |" >>"$GITHUB_STEP_SUMMARY"
