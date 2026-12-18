@@ -8,7 +8,7 @@
 #SBATCH --time=02:00:00
 set -euo pipefail
 mkdir -p "$(dirname "$2")"
-APPTAINER_TMPDIR=$(mktemp -d "$CIQ_ROOT/apptainer-tmp.XXXXXX")
+APPTAINER_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/apptainer-tmp.XXXXXX")
 export APPTAINER_TMPDIR
 trap 'rm -rf "$APPTAINER_TMPDIR"' EXIT
 export APPTAINER_DOCKER_USERNAME=_json_key
