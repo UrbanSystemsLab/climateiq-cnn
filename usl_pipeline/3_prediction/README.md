@@ -70,7 +70,7 @@ A pass claims queued requests, up to 2 active (based off SLURM limits), and subm
 
 **Monitoring:** the `Stage 3 health` workflow fails if the poller has stopped, the image is missing, or a request failed in the last day.
 
-**GPUs:** jobs run on L40S, A100, H100 and H200 by default (`CIQ_GPU_CONSTRAINT`). Output bits differ slightly between GPU types.
+**GPUs:** jobs run on RTX Pro 6000, L40S, A100, H100 and H200 by default (`CIQ_GPU_CONSTRAINT`). The RTX Pro 6000s are the priority GPUs of `torch_pr_278_humanities`. Output bits differ slightly between GPU types.
 
 ## Outputs
 

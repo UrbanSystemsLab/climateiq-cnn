@@ -24,7 +24,7 @@ class Config:
     code_dir: pathlib.Path
     image: str
     account: str
-    gpu_constraint: str = "l40s|a100|h100|h200"
+    gpu_constraint: str = "rtx6000|l40s|a100|h100|h200"
     max_active: int = 2
     max_attempts: int = 3
     lease_ttl_s: int = 1800
