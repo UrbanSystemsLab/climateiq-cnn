@@ -149,7 +149,7 @@ def gcs():
 
 @pytest.fixture
 def auto(monkeypatch):
-    monkeypatch.setenv(enqueue.AUTO_ENQUEUE_ENV, "true")
+    monkeypatch.delenv(enqueue.AUTO_ENQUEUE_ENV, raising=False)
 
 
 def queued(gcs):
@@ -179,7 +179,8 @@ def test_enqueues_once(firestore_db, gcs, auto):
     assert m.created_by == "test"
 
 
-def test_gate_off(firestore_db, gcs):
+def test_gate_off(firestore_db, gcs, monkeypatch):
+    monkeypatch.setenv(enqueue.AUTO_ENQUEUE_ENV, "false")
     register(firestore_db, gcs)
     add_configs(firestore_db, gcs)
 

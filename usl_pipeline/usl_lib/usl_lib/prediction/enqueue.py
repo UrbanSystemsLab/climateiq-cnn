@@ -228,13 +228,14 @@ def maybe_enqueue(
 ) -> str | None:
     """Queues an add_area study area once stage 2 is done for its registration.
 
-    Does nothing unless `PREDICTION_AUTO_ENQUEUE` is true. Each registration (upload
-    of the area's header.json) is queued at most once, however often this is called.
+    On by default; set `PREDICTION_AUTO_ENQUEUE` to false to turn it off. Each
+    registration (upload of the area's header.json) is queued at most once, however
+    often this is called.
 
     Returns:
         The new request id, or None if nothing was queued.
     """
-    if os.environ.get(AUTO_ENQUEUE_ENV, "").lower() not in ("1", "true", "yes"):
+    if os.environ.get(AUTO_ENQUEUE_ENV, "true").lower() not in ("1", "true", "yes"):
         return None
     if not area_names.is_canonical_area_name(area):
         return None

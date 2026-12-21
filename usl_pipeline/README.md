@@ -68,7 +68,7 @@ Each function runs on an upload to the bucket shown, unless marked otherwise.
 
 ## Stage 3: Prediction
 
-Stage 2 queues an area once its chunks are rescaled and its 9 rainfall configs are written, when `PREDICTION_AUTO_ENQUEUE` is set. Otherwise queue it with `python -m usl_lib.prediction.enqueue AREA`. See `3_prediction/README.md`.
+Stage 2 queues an area once its chunks are rescaled and its 9 rainfall configs are written, unless `PREDICTION_AUTO_ENQUEUE` is `false`. To queue one by hand, run `python -m usl_lib.prediction.enqueue AREA`. See `3_prediction/README.md`.
 
 ## Stage 4: Post-processing
 

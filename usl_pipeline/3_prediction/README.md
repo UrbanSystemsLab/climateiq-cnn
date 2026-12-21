@@ -33,7 +33,7 @@ python -m prediction status [AREA] --queue-bucket test-climateiq-prediction-jobs
 python -m prediction cancel AREA --queue-bucket test-climateiq-prediction-jobs
 ```
 
-Stage 2 queues an area automatically when rescaling and its 9 rainfall configs are done, if `PREDICTION_AUTO_ENQUEUE` is set. For older areas, use `--config-group` when their configs aren't under `<area>_config/`, and `--partial-grid` when they recorded only some grid chunks.
+Stage 2 queues an area automatically when rescaling and its 9 rainfall configs are done, unless `PREDICTION_AUTO_ENQUEUE` is `false`. For older areas, use `--config-group` when their configs aren't under `<area>_config/`, and `--partial-grid` when they recorded only some grid chunks.
 
 ## Models
 
