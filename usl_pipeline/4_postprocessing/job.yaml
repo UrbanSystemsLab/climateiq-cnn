@@ -44,4 +44,4 @@ spec:
             - name: scratch
               emptyDir:
                 medium: Disk
-                sizeLimit: 10Gi
+                sizeLimit: 27Gi  # quota: 30 GB per instance in us-central1
