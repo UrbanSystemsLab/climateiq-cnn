@@ -23,6 +23,11 @@ RUN grep -v '^-e ' requirements.txt > /tmp/requirements.txt \
         -r /tmp/requirements.txt \
         --extra-index-url https://code.usgs.gov/api/v4/groups/859/-/packages/pypi/simple
 
+# hdsc.nws.noaa.gov (NOAA Atlas 14 rainfall) doesn't send its intermediate
+# certificate, so requests can't verify it unless certifi's bundle includes it.
+COPY usl_pipeline/1_add_area/certs/digicert-global-g2-tls-rsa-sha256-2020-ca1.pem /tmp/
+RUN cat /tmp/digicert-global-g2-tls-rsa-sha256-2020-ca1.pem >> "$(python3 -m certifi)"
+
 COPY usl_pipeline/usl_lib/usl_lib ./usl_lib
 COPY usl_pipeline/1_add_area .
 
