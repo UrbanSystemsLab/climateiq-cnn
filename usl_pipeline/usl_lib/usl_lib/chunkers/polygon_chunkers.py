@@ -1,7 +1,7 @@
 import pathlib
 from typing import Any, Iterable, Tuple
 
-from shapely import geometry
+from shapely import STRtree, geometry
 
 from usl_lib.chunkers import chunkers_data
 from usl_lib.shared import geo_data
@@ -96,13 +96,13 @@ def split_polygons_into_chunks(
             )
             chunk_polygons[y_chunk_index].append([])
 
+    chunk_tree = STRtree(
+        [geometry.box(*bbox.to_tuple()) for row in chunk_bboxes for bbox in row]
+    )
     for polygon_mask in polygon_masks:
-        pol_bbox = geo_data.BoundingBox.from_tuple(polygon_mask[0].bounds)
-        for y_chunk_index in range(0, y_chunk_count):
-            for x_chunk_index in range(0, x_chunk_count):
-                chunk_bbox = chunk_bboxes[y_chunk_index][x_chunk_index]
-                if chunk_bbox.intersects(pol_bbox):
-                    chunk_polygons[y_chunk_index][x_chunk_index].append(polygon_mask)
+        for chunk_index in chunk_tree.query(polygon_mask[0]):
+            y_chunk_index, x_chunk_index = divmod(chunk_index, x_chunk_count)
+            chunk_polygons[y_chunk_index][x_chunk_index].append(polygon_mask)
 
     chunk_descriptors: list[chunkers_data.ChunkDescriptor] = []
     for y_chunk_index in range(0, y_chunk_count):
