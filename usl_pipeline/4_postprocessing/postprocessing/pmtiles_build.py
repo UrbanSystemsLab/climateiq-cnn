@@ -33,6 +33,11 @@ MAX_TILE_BYTES = 2_500_000
 
 SPLIT_BYTES = 500_000_000
 
+# Flood depths of H3 cells are rounded to 0.1 mm and stored as 32-bit floats, which
+# compress far better than the source's full precision.
+_DEPTH_PREFIX = "flood_depth_"
+_DEPTH_DECIMALS = 4
+
 _PER_PART_METADATA = ("minzoom", "maxzoom", "bounds", "center")
 
 
@@ -153,7 +158,12 @@ def _write_layer(layer: LayerSource, part: Part) -> bool:
     tile_buffer = 0.1 / 2**layer.minzoom
     west = 360 * (part.start - tile_buffer) - 180
     east = 360 * (part.stop + tile_buffer) - 180
-    with raw.open_arrow(layer.path, bbox=(west, -90, east, 90)) as (meta, stream):
+    with raw.open_arrow(layer.path, bbox=(west, -90, east, 90), use_pyarrow=True) as (
+        meta,
+        stream,
+    ):
+        if "cell_code" in meta["fields"]:
+            stream = _with_compact_depths(stream)
         raw.write_arrow(
             stream,
             part.path,
@@ -170,6 +180,41 @@ def _write_layer(layer: LayerSource, part: Part) -> bool:
         )
     logging.info("Wrote layer %s from %s", layer.name, layer.path)
     return True
+
+
+def _with_compact_depths(reader: Any) -> Any:
+    """Returns a pyarrow RecordBatchReader with rounded 32-bit flood depths."""
+    # Loaded only in the build process.
+    import pyarrow as pa
+    from pyarrow import compute
+
+    schema = pa.schema(
+        [
+            (
+                field.with_type(pa.float32())
+                if field.name.startswith(_DEPTH_PREFIX)
+                else field
+            )
+            for field in reader.schema
+        ],
+        metadata=reader.schema.metadata,
+    )
+
+    def batches():
+        for batch in reader:
+            columns = [
+                (
+                    compute.round(
+                        column.cast(pa.float64()), ndigits=_DEPTH_DECIMALS
+                    ).cast(pa.float32())
+                    if name.startswith(_DEPTH_PREFIX)
+                    else column
+                )
+                for name, column in zip(batch.schema.names, batch.columns)
+            ]
+            yield pa.RecordBatch.from_arrays(columns, schema=schema)
+
+    return pa.RecordBatchReader.from_batches(schema, batches())
 
 
 def merge(parts: Sequence[Part], out_path: str, name: str, description: str) -> None:
