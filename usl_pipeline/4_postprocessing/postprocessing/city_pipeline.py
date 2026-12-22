@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import tempfile
+from concurrent.futures import ProcessPoolExecutor
 
 from google.cloud import storage
 
@@ -201,6 +202,14 @@ def _process_city_from_predictions(
 
     out_bucket = os.environ.get("OUTPUT_BUCKET", OUTPUT_BUCKET)
 
+    sync = ProcessPoolExecutor(1).submit(
+        _sync_to_mongodb,
+        output_dir,
+        city_name,
+        output_bucket=out_bucket,
+        city_output_dir=city_output_dir,
+    )
+
     _merge_and_upload_outputs(
         pipeline_bucket,
         "output/",
@@ -234,12 +243,7 @@ def _process_city_from_predictions(
     results["output_bucket"] = out_bucket
     results["city_output_folder"] = city_output_dir
 
-    _sync_to_mongodb(
-        output_dir,
-        city_name,
-        output_bucket=out_bucket,
-        city_output_dir=city_output_dir,
-    )
+    sync.result()
 
     if tiles_bucket:
         results["pmtiles"], results["tileserver_release"] = _publish_pmtiles_builds(
