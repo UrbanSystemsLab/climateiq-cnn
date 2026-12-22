@@ -416,7 +416,7 @@ def _get_args_parser() -> argparse.ArgumentParser:
     )
     source.add_argument(
         "--urban-areas-file",
-        default="01_urban_areas_simplified_with_state.shp",
+        default=preprocess_h3cells.DEFAULT_URBAN_AREAS_FILE,
         help="Urban areas shapefile within --working-dir.",
     )
     source.add_argument(

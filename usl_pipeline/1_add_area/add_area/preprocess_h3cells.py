@@ -2,7 +2,9 @@
 """Extracts city-clipped geo datasets from the H3 source tiles."""
 
 import argparse
+import concurrent.futures
 import inspect
+import multiprocessing
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -31,7 +33,7 @@ DEFAULT_OUTPUT_DIR = Path("data/output")
 WARP_MEMORY_LIMIT_MB = 128
 
 # Urban areas shapefile.
-DEFAULT_URBAN_AREAS_FILE = "01_urban_areas_simplified_with_state.shp"
+DEFAULT_URBAN_AREAS_FILE = "01_urban_areas_ghsl_ucdb_r2024a.shp"
 DEFAULT_COUNTRY_FIELD = "CNTRY_NAME"
 DEFAULT_CITY_FIELD = "JRC_NAME_M"
 DEFAULT_STATE_FIELD = "State"
@@ -896,6 +898,9 @@ def process_city_data(
     print("STEP 6 — EXTRACT CITY DATA FROM EACH H3")
     print("=" * 80)
 
+    pool = concurrent.futures.ProcessPoolExecutor(
+        mp_context=multiprocessing.get_context("spawn")
+    )
     for number, h3_index in enumerate(h3_indexes, start=1):
         print("\n" + "-" * 80)
         print(f"H3 {number}/{len(h3_indexes)}: {h3_index}")
@@ -906,7 +911,8 @@ def process_city_data(
 
         print("\nDEM")
         dem_part = raster_temp / f"DEM_{h3_index}.tif"
-        extract_raster_by_mask(
+        job = pool.submit(
+            extract_raster_by_mask,
             source["dem"],
             mask_gdf,
             dem_part,
@@ -914,18 +920,23 @@ def process_city_data(
             dem_resolution,
             Resampling.bilinear,
         )
-        dem_parts.append(dem_part)
+        dem_parts.append((dem_part, job))
 
         print("\nBuildings")
         building_part = vector_temp / f"Buildings_{h3_index}.gpkg"
-        if clip_vector_by_mask(
-            source["buildings"], mask_gdf, building_part, target_crs
-        ):
-            building_parts.append(building_part)
+        job = pool.submit(
+            clip_vector_by_mask,
+            source["buildings"],
+            mask_gdf,
+            building_part,
+            target_crs,
+        )
+        building_parts.append((building_part, job))
 
         print("\nGreen spaces")
         green_part = raster_temp / f"green_spaces_{h3_index}.tif"
-        extract_raster_by_mask(
+        job = pool.submit(
+            extract_raster_by_mask,
             source["green_spaces"],
             mask_gdf,
             green_part,
@@ -933,16 +944,19 @@ def process_city_data(
             green_resolution,
             Resampling.nearest,
         )
-        green_parts.append(green_part)
+        green_parts.append((green_part, job))
 
         print("\nSoil")
         soil_part = vector_temp / f"Soil_{h3_index}.gpkg"
-        if clip_vector_by_mask(source["soil"], mask_gdf, soil_part, target_crs):
-            soil_parts.append(soil_part)
+        job = pool.submit(
+            clip_vector_by_mask, source["soil"], mask_gdf, soil_part, target_crs
+        )
+        soil_parts.append((soil_part, job))
 
         print("\nLandcover")
         landcover_part = raster_temp / f"Landcover_{h3_index}.tif"
-        extract_raster_by_mask(
+        job = pool.submit(
+            extract_raster_by_mask,
             source["landcover"],
             mask_gdf,
             landcover_part,
@@ -950,7 +964,11 @@ def process_city_data(
             landcover_resolution,
             Resampling.nearest,
         )
-        landcover_parts.append(landcover_part)
+        landcover_parts.append((landcover_part, job))
+
+    for parts in (dem_parts, building_parts, green_parts, soil_parts, landcover_parts):
+        parts[:] = [part for part, job in parts if job.result() is not False]
+    pool.shutdown()
 
     dem_output = output_dir / f"DEM_{location_name}.tif"
     buildings_output = output_dir / f"Buildings_{location_name}.shp"

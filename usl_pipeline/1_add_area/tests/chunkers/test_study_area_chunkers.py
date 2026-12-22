@@ -133,6 +133,7 @@ def assert_check_tar(
     assert_polygon_masks_equal(observed_soil_classes_polygons, soil_classes_polygons)
 
 
+@mock.patch.object(study_area_chunkers, "UPLOAD_THREADS", 1)
 def test_build_and_upload_chunks():
     with tempfile.TemporaryDirectory() as temp_dir:
         work_dir = pathlib.Path(temp_dir)

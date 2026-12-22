@@ -1,4 +1,6 @@
+import concurrent.futures
 import io
+from itertools import islice
 import logging
 import pathlib
 import shutil
@@ -20,6 +22,8 @@ from usl_lib.storage import file_names
 from usl_lib.transformers import soil_classes_transformers
 from usl_lib.writers import elevation_writers
 import numpy as np
+
+UPLOAD_THREADS = 10
 
 
 def _chunk_polygons_if_present(
@@ -117,7 +121,7 @@ def build_and_upload_chunks(
         chunk_additional_border_cells=soil_classes_chunk_additional_border_cells,
     )
 
-    for elevation_chunk_descriptor in elevation_chunk_descriptors:
+    def upload_chunk(elevation_chunk_descriptor) -> None:
         y_chunk_index = elevation_chunk_descriptor.y_chunk_index
         x_chunk_index = elevation_chunk_descriptor.x_chunk_index
         chunk_file_name = f"chunk_{x_chunk_index}_{y_chunk_index}"
@@ -192,6 +196,10 @@ def build_and_upload_chunks(
         # The chunk was rewritten uncompressed above; drop it so chunks do not
         # accumulate in scratch space, which is memory on Cloud Run.
         elevation_chunk_file_path.unlink()
+
+    with concurrent.futures.ThreadPoolExecutor(UPLOAD_THREADS) as pool:
+        while batch := list(islice(elevation_chunk_descriptors, UPLOAD_THREADS)):
+            list(pool.map(upload_chunk, batch))
 
 
 def _add_chunk_to_dir_if_present(

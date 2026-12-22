@@ -1,4 +1,5 @@
 import argparse
+import concurrent.futures
 import logging
 import pathlib
 import sys
@@ -102,6 +103,8 @@ def upload_study_area(
     ):
         sys.exit(1)
 
+    metastore.StudyArea.get_ref(db, name).delete()
+
     with tempfile.TemporaryDirectory() as temp_dir:
         work_dir = pathlib.Path(temp_dir)
         prepared_inputs = study_area_transformers.prepare_and_upload_study_area_files(
@@ -143,7 +146,7 @@ def upload_study_area(
             try:
                 metastore.StudyArea.get(db, name)
             except ValueError:
-                if retries > 2:
+                if retries > 120:
                     raise RuntimeError(
                         "Cloud function failed to create metastore entry on study area "
                         "upload. Check the error log for details: "
@@ -185,8 +188,8 @@ def _check_and_delete_storage_files_with_prefix(
         )
         return False
     logging.info("Deleting all files in gs://%s/%s*...", bucket.name, prefix)
-    for blob in blobs:
-        blob.delete()
+    with concurrent.futures.ThreadPoolExecutor(10) as pool:
+        list(pool.map(lambda blob: blob.delete(), blobs))
     logging.info(" - %s files were deleted", len(blobs))
     return True
 

@@ -94,7 +94,7 @@ single H3 cell `822837fffffffff` and produces 20 chunks.
 
    ```
    gs://raw-data-h3index/
-     Working_files/01_urban_areas_simplified_with_state.shp
+     Working_files/01_urban_areas_ghsl_ucdb_r2024a.shp
      CONUS_Data_H3Index/822837fffffffff/
        Elevation/DEM_with_buildings_822837fffffffff.tif
        Buildings/Buildings_822837fffffffff.shp
