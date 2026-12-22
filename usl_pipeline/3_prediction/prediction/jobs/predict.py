@@ -139,16 +139,12 @@ def predict_final_depth(
     starts = patch_starts(size, patch)
     for x0 in starts:
         for y0 in starts:
-            area = geospatial[:, y0 : y0 + patch, x0 : x0 + patch, 1] == 1
-            used = area.any(axis=(1, 2))
-            if not used.any():
-                continue
-            result[used, y0 : y0 + patch, x0 : x0 + patch, :] = model.patch_final_depth(
+            result[:, y0 : y0 + patch, x0 : x0 + patch, :] = model.patch_final_depth(
                 np.ascontiguousarray(
-                    geospatial[used, y0 : y0 + patch, x0 : x0 + patch, :]
+                    geospatial[:, y0 : y0 + patch, x0 : x0 + patch, :]
                 ),
-                temporal[used],
-                spatiotemporal[used],
+                temporal,
+                spatiotemporal,
             )
     return result
 
