@@ -1,5 +1,6 @@
 """Rescales feature matrices once a study area's chunks land."""
 
+import concurrent.futures
 import logging
 import re
 from google.api_core import exceptions
@@ -85,12 +86,16 @@ def _start_feature_rescaling_if_ready(feature_bucket: storage.Bucket, blob_path:
         metastore.StudyArea.update_state(
             db, study_area_name, metastore.StudyAreaState.FEATURE_MATRICES_CREATED
         )
-        for feature_blob in feature_blobs:
+
+        def create_trigger(feature_blob: storage.Blob) -> None:
             _, blob_chunk_name = _parse_chunk_path(feature_blob.name)
             trigger_blob = feature_bucket.blob(
                 f"{study_area_name}/{blob_chunk_name}{_FEATURE_SCALING_TRIGGER_SUFFIX}"
             )
             trigger_blob.upload_from_string(data="")  # Empty file content
+
+        with concurrent.futures.ThreadPoolExecutor(10) as pool:
+            list(pool.map(create_trigger, feature_blobs))
     elif blob_path.endswith(_FEATURE_SCALING_TRIGGER_SUFFIX):
         chunk_metadata = metastore.StudyAreaSpatialChunk.get_if_exists(
             db, study_area_name, chunk_name

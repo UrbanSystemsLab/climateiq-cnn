@@ -2121,7 +2121,8 @@ def test_rescale_feature_matrices_trigger_files_generated(mock_firestore_client)
             mock.call.blob().upload_from_string(data=""),
             mock.call.blob("TestArea/chunk_0_1.scale_trigger"),
             mock.call.blob().upload_from_string(data=""),
-        ]
+        ],
+        any_order=True,
     )
 
     mock_db.collection().document().update.assert_called_once_with(
