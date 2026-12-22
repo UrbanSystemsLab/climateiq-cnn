@@ -142,7 +142,7 @@ def _process_city_from_predictions(
             city_config=city_config,
             scenario_mapping=SCENARIO_MAPPING,
             work_dir=work_dir,
-            n_workers=4,
+            n_workers=8,
             intermediates_bucket=pipeline_bucket,
             intermediates_prefix="intermediates",
         )

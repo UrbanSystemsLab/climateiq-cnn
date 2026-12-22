@@ -6,9 +6,9 @@ Steps:
   1. For each scenario (e.g. Rainfall_Data_1.txt ... Rainfall_Data_9.txt):
        a. Download 2m mosaic GeoTIFF from climateiq-predictions bucket
        b. Resample 2m -> 10m (average)
-       c. Convert to H3 cells at res 12 (jittered sampling) window-by-window
-       d. Aggregate bottom-up: res 12 -> 11 -> 10 -> ... -> 6
-  2. Merge all scenario DataFrames on (cell_code, h3_res) -> single CSV
+  2. Convert all scenarios to H3 cells at res 12 (jittered sampling) window-by-window
+  3. Aggregate each scenario bottom-up: res 12 -> 11 -> 10 -> ... -> 6
+  4. Merge all scenario DataFrames on (cell_code, h3_res) -> single CSV
      Columns: cell_code, h3_res, flood_depth_1y, flood_depth_5y, ... flood_depth_1000y
 
 GCS path expected:
@@ -22,12 +22,13 @@ GCS path expected:
 import gc
 import os
 import threading
-from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.csv
 import rasterio
 from rasterio.transform import xy
 from rasterio.warp import (
@@ -38,7 +39,7 @@ from rasterio.warp import (
 from rasterio.warp import transform as warp_transform
 from rasterio.windows import Window
 
-import h3
+import h3.api.basic_int as h3
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -56,7 +57,7 @@ MAX_CONCURRENT_SCENARIOS = 3  # parallel scenario processing (each uses n_worker
 
 def resample_to_10m(src_path: str, dst_path: str) -> None:
     """Downsample a 2m GeoTIFF to ~10m using average resampling."""
-    with rasterio.open(src_path) as src:
+    with rasterio.open(src_path, NUM_THREADS=4) as src:
         new_w = max(1, int(src.width / RESAMPLE_FACTOR))
         new_h = max(1, int(src.height / RESAMPLE_FACTOR))
 
@@ -92,39 +93,56 @@ def resample_to_10m(src_path: str, dst_path: str) -> None:
                 dst_transform=dst_transform,
                 dst_crs=src.crs,
                 resampling=Resampling.average,
+                num_threads=4,
             )
 
 
 # ── Step 2: Tiff -> H3 (worker) ───────────────────────────────────────────────
 
 
-def _process_window(args: Tuple) -> Optional[dict]:
+def _read_window(tiff_path: str, window: Window) -> np.ndarray:
+    with rasterio.open(tiff_path) as src:
+        return src.read(1, window=window, masked=True).filled(np.nan)
+
+
+def _p90_by_cell(cells: np.ndarray, vals: np.ndarray) -> pd.DataFrame:
+    """Compute np.percentile(vals, 90) and the count of each cell's vals."""
+    codes, cells = pd.factorize(cells)
+    counts = np.bincount(codes)
+    vals = vals[np.argsort(codes)]
+    starts = np.cumsum(counts) - counts
+    p90 = np.empty(len(cells))
+    for n in np.unique(counts):
+        same = counts == n
+        rows = starts[same][:, None] + np.arange(n)
+        p90[same] = np.percentile(vals[rows], 90, axis=1)
+    return pd.DataFrame({"cell_code": cells, "p90": p90, "count": counts})
+
+
+def _process_window(args: Tuple) -> Optional[List[pd.DataFrame]]:
     """Worker: compute p90 of wet pixel values per H3 res-12 cell.
 
-    Returns dict of {cell_code: (p90_value, sample_count)} or None.
+    Returns each tiff's cell_code, p90_value and sample_count, or None.
     Only pixels above WET_THRESHOLD are kept (prop_p90wet method).
     Computing p90 per-window keeps memory bounded — the caller
     merges across windows with a weighted average.
     """
-    tiff_path, window = args
-    h3_values: dict = defaultdict(list)
+    tiff_paths, window = args
+    cells = []
     offsets = np.linspace(-0.4, 0.4, JITTER_SAMPLES)
 
-    with rasterio.open(tiff_path) as src:
-        data = src.read(1, window=window)
-        nodata = src.nodata
+    with rasterio.open(tiff_paths[0]) as src:
+        data = np.stack([_read_window(path, window) for path in tiff_paths])
         transform = src.transform
         crs = src.crs
 
-        mask = ~np.isnan(data)
-        if nodata is not None:
-            mask &= data != nodata
+        mask = data > WET_THRESHOLD
 
         if not mask.any():
             return None
 
-        rows, cols = np.where(mask)
-        vals = data[rows, cols].astype(float)
+        rows, cols = np.where(mask.any(axis=0))
+        vals = data[:, rows, cols].astype(float)
         abs_rows = rows + window.row_off
         abs_cols = cols + window.col_off
 
@@ -135,17 +153,16 @@ def _process_window(args: Tuple) -> Optional[dict]:
                 xs = [x + dx * transform.a for x in base_xs]
                 ys = [y + dy * abs(transform.e) for y in base_ys]
                 lons, lats = warp_transform(crs, "EPSG:4326", xs, ys)
-                for lat, lon, val in zip(lats, lons, vals):
-                    if val > WET_THRESHOLD:
-                        cell = h3.latlng_to_cell(lat, lon, H3_BASE_RES)
-                        h3_values[cell].append(val)
+                for lat, lon in zip(lats, lons):
+                    cells.append(h3.latlng_to_cell(lat, lon, H3_BASE_RES))
 
-    if not h3_values:
-        return None
-    return {
-        cell: (float(np.percentile(vals, 90)), len(vals))
-        for cell, vals in h3_values.items()
-    }
+    all_cells = np.array(cells)
+    results = []
+    for val in vals:
+        samples = np.tile(val, JITTER_SAMPLES**2)
+        wet = samples > WET_THRESHOLD
+        results.append(_p90_by_cell(all_cells[wet], samples[wet]))
+    return results
 
 
 def _aggregate_bottom_up(res12_df: pd.DataFrame) -> pd.DataFrame:
@@ -183,12 +200,23 @@ def _aggregate_bottom_up(res12_df: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
-def tiff_to_h3_dataframe(tiff_10m_path: str, n_workers: int = 4) -> pd.DataFrame:
-    """Convert a 10m GeoTIFF to an H3 DataFrame (res 6-12, bottom-up).
+def _grid(tiff_path: str) -> Tuple:
+    with rasterio.open(tiff_path) as src:
+        return src.shape, src.transform
 
-    Columns: cell_code, h3_res, value.
+
+def tiff_to_h3_dataframes(
+    tiffs: Dict[str, str], n_workers: int = 4
+) -> Dict[str, pd.DataFrame]:
+    """Convert 10m GeoTIFFs with the same grid to H3 DataFrames (res 6-12, bottom-up).
+
+    Columns: cell_code, h3_res, and the DataFrame's key in tiffs.
     """
-    with rasterio.open(tiff_10m_path) as src:
+    paths = list(tiffs.values())
+    if len({_grid(path) for path in paths}) > 1:
+        raise ValueError(f"GeoTIFFs have different grids: {paths}")
+
+    with rasterio.open(paths[0]) as src:
         windows = [
             Window(
                 col,
@@ -202,30 +230,31 @@ def tiff_to_h3_dataframe(tiff_10m_path: str, n_workers: int = 4) -> pd.DataFrame
 
     print(f"    [tiff->h3] {len(windows)} windows, {n_workers} workers")
 
-    global_p90_weighted: dict = defaultdict(float)
-    global_count: dict = defaultdict(int)
-
-    args = [(tiff_10m_path, w) for w in windows]
+    args = [(paths, w) for w in windows]
     with ProcessPoolExecutor(max_workers=n_workers) as executor:
-        for result in executor.map(_process_window, args, chunksize=8):
-            if result is None:
-                continue
-            for cell, (p90, count) in result.items():
-                global_p90_weighted[cell] += p90 * count
-                global_count[cell] += count
+        results = [r for r in executor.map(_process_window, args) if r is not None]
 
-    res12_rows = [
-        {
-            "cell_code": cell,
-            "h3_res": H3_BASE_RES,
-            "value": global_p90_weighted[cell] / global_count[cell],
-        }
-        for cell in global_p90_weighted
-    ]
-    res12_df = pd.DataFrame(res12_rows)
-    print(f"    [tiff->h3] res 12: {len(res12_df):,} cells")
+    dfs = {}
+    for name, window_dfs in zip(tiffs, zip(*results)):
+        df = pd.concat(window_dfs)
+        codes, cells = pd.factorize(df["cell_code"])
+        p90_weighted = np.bincount(codes, weights=df["p90"] * df["count"])
+        count = np.bincount(codes, weights=df["count"])
+        res12_df = pd.DataFrame(
+            {"cell_code": cells, "h3_res": H3_BASE_RES, "value": p90_weighted / count}
+        )
+        print(f"    [tiff->h3] {name} res 12: {len(res12_df):,} cells")
+        dfs[name] = _aggregate_bottom_up(res12_df).rename(columns={"value": name})
+    return dfs
 
-    return _aggregate_bottom_up(res12_df)
+
+def _write_csv(df: pd.DataFrame, path: str) -> None:
+    """Write what df.to_csv(path, index=False) would, faster, with cell_code as text."""
+    df = df.assign(cell_code=df["cell_code"].map(h3.int_to_str))
+    options = pa.csv.WriteOptions(include_header=False, quoting_style="none")
+    with open(path, "wb") as f:
+        f.write((",".join(df.columns) + "\n").encode())
+        pa.csv.write_csv(pa.Table.from_pandas(df, preserve_index=False), f, options)
 
 
 # ── Step 3: Process all scenarios for one city ────────────────────────────────
@@ -293,7 +322,7 @@ def preprocess_city(
     if intermediates_bucket:
         int_bucket = gcs_client.bucket(intermediates_bucket)
 
-    scenario_dfs: Dict[str, pd.DataFrame] = {}
+    tiffs: Dict[str, str] = {}
     tiff_bbox: Optional[Tuple[float, float, float, float]] = None
 
     _bbox_lock = threading.Lock()
@@ -337,14 +366,15 @@ def preprocess_city(
             )
             int_bucket.blob(tiff_gcs_path).upload_from_filename(local_10m)
 
-        df = tiff_to_h3_dataframe(local_10m, n_workers=n_workers)
-        df = df.rename(columns={"value": col_name})
+        return local_10m, col_name
+
+    def _finish_scenario(col_name, df):
         print(f"    {col_name}: {len(df):,} H3 cells")
-        os.remove(local_10m)
+        os.remove(tiffs[col_name])
 
         if int_bucket is not None:
             local_scenario_csv = os.path.join(work_dir, f"_scenario_{col_name}.csv")
-            df.to_csv(local_scenario_csv, index=False)
+            _write_csv(df, local_scenario_csv)
             csv_gcs_path = f"{intermediates_prefix}/{city_name}/csvs/{col_name}.csv"
             print(
                 f"    Uploading scenario CSV -> "
@@ -354,7 +384,6 @@ def preprocess_city(
             os.remove(local_scenario_csv)
 
         gc.collect()
-        return df, col_name
 
     print(
         f"  [preprocess] Processing {len(scenario_mapping)} scenarios "
@@ -366,14 +395,18 @@ def preprocess_city(
             for sf, cn in scenario_mapping.items()
         }
         for future in futures:
-            df, col_name = future.result()
-            if df is not None:
-                scenario_dfs[col_name] = df
+            local_10m, col_name = future.result()
+            if local_10m is not None:
+                tiffs[col_name] = local_10m
 
-    if not scenario_dfs:
+    if not tiffs:
         raise ValueError(
             f"[preprocess] No scenarios processed successfully for {city_name}"
         )
+
+    scenario_dfs = tiff_to_h3_dataframes(tiffs, n_workers=n_workers)
+    with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_SCENARIOS) as executor:
+        list(executor.map(_finish_scenario, scenario_dfs, scenario_dfs.values()))
 
     # Merge all scenarios on (cell_code, h3_res)
     print(f"  [preprocess] Merging {len(scenario_dfs)} scenarios...")
@@ -389,7 +422,7 @@ def preprocess_city(
             )
 
     output_path = os.path.join(work_dir, f"{city_name}_max.csv")
-    merged.to_csv(output_path, index=False)  # type: ignore[union-attr]
+    _write_csv(merged, output_path)
     row_count = len(merged)  # type: ignore[arg-type]
     print(f"  [preprocess] Saved {row_count:,} rows -> {output_path}")
     return output_path, tiff_bbox

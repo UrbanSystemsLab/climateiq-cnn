@@ -171,6 +171,8 @@ class StudyArea:
                 than the study area's current max.
         """
         study_area_ref = db.collection(STUDY_AREAS).document(study_area_name)
+        if _in_stored_range(study_area_ref, "elevation", min_, max_):
+            return
         transaction = db.transaction()
         _update_study_area_min_max_elevation(transaction, study_area_ref, min_, max_)
 
@@ -193,6 +195,8 @@ class StudyArea:
                 than the study area's current max.
         """
         study_area_ref = db.collection(STUDY_AREAS).document(study_area_name)
+        if _in_stored_range(study_area_ref, "slope", min_, max_):
+            return
         transaction = db.transaction()
         _update_study_area_min_max_slope(transaction, study_area_ref, min_, max_)
 
@@ -470,6 +474,17 @@ class StudyAreaTemporalChunk(StudyAreaChunk):
     """
 
     time: datetime.datetime | None = None
+
+
+def _in_stored_range(
+    study_area_ref: firestore.DocumentReference, field: str, min_: float, max_: float
+) -> bool:
+    snapshot = study_area_ref.get()
+    try:
+        cur_min, cur_max = snapshot.get(f"{field}_min"), snapshot.get(f"{field}_max")
+    except KeyError:
+        return False
+    return cur_min <= min_ and max_ <= cur_max
 
 
 @firestore.transactional
