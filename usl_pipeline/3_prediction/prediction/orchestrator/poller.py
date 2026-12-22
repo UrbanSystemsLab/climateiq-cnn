@@ -118,25 +118,28 @@ def submit_chain(
             output=str(logs / "%x-%j.out"),
         )
         run.save_state(state)
-    if plan.scenarios:
-        after = jobs["pred"] = slurm.submit(
+    steps = {s.index: s.rainfall_duration for s in run.manifest().scenarios}
+    preds = []
+    for i in sorted(plan.scenarios, key=lambda i: steps[i], reverse=True):
+        jobs[f"pred-{i}"] = slurm.submit(
             cfg.slurm_dir / "pred.sbatch",
             args,
             name=f"{base}-pred",
             account=cfg.account,
             output=str(logs / "%x-%A_%a.out"),
-            array=",".join(str(i) for i in plan.scenarios),
+            array=str(i),
             after_ok=after,
             constraint=cfg.gpu_constraint,
         )
         run.save_state(state)
+        preds.append(jobs[f"pred-{i}"])
     jobs["pub"] = slurm.submit(
         cfg.slurm_dir / "publish.sbatch",
         args,
         name=f"{base}-pub",
         account=cfg.account,
         output=str(logs / "%x-%j.out"),
-        after_ok=after,
+        after_ok=":".join(preds) or after,
     )
     run.save_state(state)
     return jobs

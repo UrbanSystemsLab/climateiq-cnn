@@ -3,6 +3,7 @@
 Stage 4 starts when mosaic 9 lands next to mosaics 1..8.
 """
 
+import concurrent.futures
 import logging
 from typing import Sequence
 
@@ -63,12 +64,13 @@ def upload_mosaics(
         log.info("Deleted the old gs://%s/%s", bucket, last.name)
 
     generations = {}
-    for i in range(1, manifest.SCENARIO_COUNT + 1):
+
+    def upload(i: int) -> None:
         name = manifest.mosaic_object(m.area, i)
         info = stat(i)
         if info is not None and info.metadata.get(REQUEST_KEY) == m.request_id:
             generations[i] = info.generation
-            continue
+            return
         if info is not None and not m.replace:
             raise store_lib.Conflict(f"gs://{bucket}/{name} exists")
         uploaded = store.upload(
@@ -80,6 +82,10 @@ def upload_mosaics(
         )
         generations[i] = uploaded.generation
         log.info("Uploaded gs://%s/%s", bucket, name)
+
+    with concurrent.futures.ThreadPoolExecutor(manifest.SCENARIO_COUNT - 1) as pool:
+        list(pool.map(upload, range(1, manifest.SCENARIO_COUNT)))
+    upload(manifest.SCENARIO_COUNT)
     return generations
 
 

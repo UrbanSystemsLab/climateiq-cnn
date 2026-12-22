@@ -127,6 +127,7 @@ def mosaic_and_reproject(
     dst_crs: str = OUTPUT_CRS,
 ) -> None:
     """Places chunk TIFs on the grid, reprojects to `dst_crs`, writes atomically."""
+    threads = int(os.environ.get("SLURM_CPUS_PER_TASK", "1"))
     pixel_w = grid.transform.a
     pixel_h = grid.transform.e
     mosaic = np.full((grid.height, grid.width), np.nan, dtype=np.float32)
@@ -173,6 +174,7 @@ def mosaic_and_reproject(
         resampling=Resampling.bilinear,
         src_nodata=NODATA,
         dst_nodata=NODATA,
+        num_threads=threads,
     )
     del mosaic
 
@@ -191,5 +193,6 @@ def mosaic_and_reproject(
         "blockxsize": 256,
         "blockysize": 256,
         "BIGTIFF": "IF_SAFER",
+        "NUM_THREADS": threads,
     }
     write_tif_atomic(output_path, dst_data[0], dst_profile)
