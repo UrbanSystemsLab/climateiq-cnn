@@ -8,6 +8,7 @@ a newer GDAL than fiona and rasterio:
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import dataclasses
 import gzip
@@ -16,17 +17,21 @@ import itertools
 import logging
 import operator
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from typing import Any, Iterator, Sequence
 
+import numpy as np
 from pmtiles import reader as pmtiles_reader
 from pmtiles import tile as pmtiles_tile
 from pmtiles import writer as pmtiles_writer
 
 # Maximum compressed size of one layer's tile.
 MAX_TILE_BYTES = 2_500_000
+
+SPLIT_BYTES = 500_000_000
 
 _PER_PART_METADATA = ("minzoom", "maxzoom", "bounds", "center")
 
@@ -47,6 +52,15 @@ class LayerSource:
         """Parses a --layer argument."""
         name, minzoom, maxzoom, path = arg.split(":", 3)
         return cls(name, int(minzoom), int(maxzoom), path)
+
+
+@dataclasses.dataclass(frozen=True)
+class Part:
+    """An archive to take the tiles between two fractions of the map's width from."""
+
+    path: str
+    start: float
+    stop: float
 
 
 def start(
@@ -85,11 +99,14 @@ def build(
     """
     out_dir = os.path.dirname(os.path.abspath(out_path))
     with tempfile.TemporaryDirectory(dir=out_dir) as temp_dir:
-        parts = []
-        for layer in layers:
-            part = os.path.join(temp_dir, f"{layer.name}.pmtiles")
-            if _write_layer(layer, part):
-                parts.append(part)
+        writes: dict[Part, concurrent.futures.Future] = {}
+        with concurrent.futures.ProcessPoolExecutor() as pool:
+            for layer in layers:
+                for columns in _split(layer):
+                    path = os.path.join(temp_dir, f"{len(writes)}.pmtiles")
+                    part = Part(path, *columns)
+                    writes[part] = pool.submit(_write_layer, layer, part)
+            parts = [part for part, write in writes.items() if write.result()]
         if not parts:
             logging.info("No features for %s", name)
             return False
@@ -97,11 +114,29 @@ def build(
         temp_path = os.path.join(temp_dir, "merged.pmtiles")
         merge(parts, temp_path, name, description)
         os.replace(temp_path, out_path)
-    logging.info("Wrote %s with %d layers", out_path, len(parts))
+    logging.info("Wrote %s with %d parts", out_path, len(parts))
     return True
 
 
-def _write_layer(layer: LayerSource, out_path: str) -> bool:
+def _split(layer: LayerSource) -> list[tuple[float, float]]:
+    """Splits a large layer's map columns into ranges with about as many features."""
+    if not os.path.exists(layer.path) or os.path.getsize(layer.path) < SPLIT_BYTES:
+        return [(0, 1)]
+    wests = []
+    with open(layer.path, "rb") as f:
+        for offset in np.linspace(0, os.path.getsize(layer.path) - 10_000, 1000):
+            f.seek(int(offset))
+            if match := re.search(rb'"bbox": \[([^,]+)', f.read(10_000)):
+                wests.append(float(match[1]))
+    size = 2**layer.minzoom
+    columns = np.floor((np.array(wests) + 180) / 360 * size)
+    parts = os.cpu_count() or 1
+    starts = np.quantile(columns, np.arange(parts) / parts, method="lower") / size
+    edges = [0, *np.unique(starts)[1:], 1]
+    return list(zip(edges, edges[1:]))
+
+
+def _write_layer(layer: LayerSource, part: Part) -> bool:
     # Loaded only in the build process.
     import pyogrio
     from pyogrio import raw
@@ -109,14 +144,19 @@ def _write_layer(layer: LayerSource, out_path: str) -> bool:
     if not os.path.exists(layer.path):
         logging.info("Skipping layer %s: %s not found", layer.name, layer.path)
         return False
-    if pyogrio.read_info(layer.path)["features"] == 0:
+    whole = (part.start, part.stop) == (0, 1)
+    if whole and pyogrio.read_info(layer.path)["features"] == 0:
         logging.info("Skipping layer %s: %s has no features", layer.name, layer.path)
         return False
 
-    with raw.open_arrow(layer.path) as (meta, stream):
+    pyogrio.set_gdal_config_options({"GDAL_NUM_THREADS": 1})
+    tile_buffer = 0.1 / 2**layer.minzoom
+    west = 360 * (part.start - tile_buffer) - 180
+    east = 360 * (part.stop + tile_buffer) - 180
+    with raw.open_arrow(layer.path, bbox=(west, -90, east, 90)) as (meta, stream):
         raw.write_arrow(
             stream,
-            out_path,
+            part.path,
             layer=layer.name,
             driver="PMTiles",
             geometry_name=meta["geometry_name"] or "wkb_geometry",
@@ -132,7 +172,7 @@ def _write_layer(layer: LayerSource, out_path: str) -> bool:
     return True
 
 
-def merge(parts: Sequence[str], out_path: str, name: str, description: str) -> None:
+def merge(parts: Sequence[Part], out_path: str, name: str, description: str) -> None:
     """Merges single-layer vector PMTiles archives into one archive.
 
     Tiles at the same z/x/y are combined into one tile holding every layer.
@@ -142,7 +182,7 @@ def merge(parts: Sequence[str], out_path: str, name: str, description: str) -> N
     """
     with contextlib.ExitStack() as stack:
         sources = [
-            pmtiles_reader.MmapSource(stack.enter_context(open(part, "rb")))
+            pmtiles_reader.MmapSource(stack.enter_context(open(part.path, "rb")))
             for part in parts
         ]
         readers = [pmtiles_reader.Reader(source) for source in sources]
@@ -152,10 +192,11 @@ def merge(parts: Sequence[str], out_path: str, name: str, description: str) -> N
                 header["tile_type"] != pmtiles_tile.TileType.MVT
                 or header["tile_compression"] != pmtiles_tile.Compression.GZIP
             ):
-                raise ValueError(f"{part} is not gzipped MVT")
+                raise ValueError(f"{part.path} is not gzipped MVT")
 
         tiles = heapq.merge(
-            *(_tiles_by_id(source) for source in sources), key=operator.itemgetter(0)
+            *(_tiles_by_id(source, part) for source, part in zip(sources, parts)),
+            key=operator.itemgetter(0),
         )
         with open(out_path, "wb") as f:
             writer = pmtiles_writer.Writer(f)
@@ -172,9 +213,10 @@ def merge(parts: Sequence[str], out_path: str, name: str, description: str) -> N
             )
 
 
-def _tiles_by_id(source) -> Iterator[tuple[int, bytes]]:
+def _tiles_by_id(source, part: Part) -> Iterator[tuple[int, bytes]]:
     for (z, x, y), data in pmtiles_reader.all_tiles(source):
-        yield pmtiles_tile.zxy_to_tileid(z, x, y), data
+        if part.start <= x / 2**z < part.stop:
+            yield pmtiles_tile.zxy_to_tileid(z, x, y), data
 
 
 def _merged_header(headers: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -199,10 +241,12 @@ def _merged_metadata(
     }
     metadata["name"] = name
     metadata["description"] = description
-    metadata["vector_layers"] = [
-        layer for m in metadatas for layer in m.get("vector_layers", [])
-    ]
-    if all("tilestats" in m for m in metadatas):
+    layers = {
+        layer["id"]: layer for m in metadatas for layer in m.get("vector_layers", [])
+    }
+    metadata["vector_layers"] = list(layers.values())
+    metadata.pop("tilestats", None)
+    if len(metadatas) == len(layers) and all("tilestats" in m for m in metadatas):
         stats = [layer for m in metadatas for layer in m["tilestats"]["layers"]]
         metadata["tilestats"] = {"layerCount": len(stats), "layers": stats}
     return metadata

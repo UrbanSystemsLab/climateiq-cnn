@@ -16,7 +16,9 @@ import argparse
 import ctypes
 import gc
 import json
+import multiprocessing
 import os
+from concurrent.futures import ProcessPoolExecutor
 from typing import Any, Dict, List, Optional
 
 import geopandas as gpd
@@ -435,6 +437,21 @@ def process_h3_tile_for_city(args_tuple):
         return None
 
 
+def _call_row_func(row):
+    return _row_func(row)
+
+
+def _map_rows(func, df, max_workers):
+    """Yields func(row) for each row of df, in order, from forked processes."""
+    global _row_func
+    _row_func = func
+    fork = multiprocessing.get_context("fork")
+    with ProcessPoolExecutor(max_workers, fork) as executor:
+        for start in range(0, len(df), 200_000):
+            rows = df[start : start + 200_000].itertuples(index=False, name=None)
+            yield from executor.map(_call_row_func, rows, chunksize=1000)
+
+
 def process_h3_tilesets(
     config: Dict[str, Any],
     max_workers: int = 4,
@@ -535,12 +552,13 @@ def process_h3_tilesets(
                 )
                 first = True
                 count = 0
-                for row_tuple in sub.itertuples(index=False, name=None):
+
+                def to_json(row_tuple):
                     cell = row_tuple[h3_col_idx]
                     try:
                         boundary = h3.cell_to_boundary(cell)
                     except Exception:
-                        continue
+                        return None
 
                     ring = [[lon, lat] for lat, lon in boundary]
                     if ring[0] != ring[-1]:
@@ -574,9 +592,14 @@ def process_h3_tilesets(
                         "properties": props,
                         "geometry": {"type": "Polygon", "coordinates": [ring]},
                     }
+                    return json.dumps(feature)
+
+                for feature in _map_rows(to_json, sub, max_workers):
+                    if feature is None:
+                        continue
                     if not first:
                         f.write(",")
-                    json.dump(feature, f)
+                    f.write(feature)
                     first = False
                     count += 1
                     if count % GC_INTERVAL == 0:

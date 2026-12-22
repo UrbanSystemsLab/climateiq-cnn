@@ -75,8 +75,7 @@ def _run_pipeline(
 
         h3_outputs = process_h3_tilesets(
             config_dict,
-            max_workers=4,
-            on_resolution_done=on_level_done,
+            max_workers=8,
             h3_breadcrumbs=h3_breadcrumbs,
             h3_breadcrumb_lookup=h3_breadcrumb_lookup,
         )
